@@ -29,6 +29,7 @@ def check(request: JuntadaRequest) -> dict[str, object]:
             target, html = eproc.open_editor(session, panel, url, portal, request.processo)
             catalog = eproc.petition_catalog(session, portal, target, html)
             catalog.validate(request)
+            eproc.preparation_target(session, portal, target, html, request.processo)
             return {
                 "formulario": True,
                 "tipos_disponiveis": len(catalog.principal_types),

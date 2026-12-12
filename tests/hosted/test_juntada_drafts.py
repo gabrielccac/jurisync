@@ -220,7 +220,23 @@ class JuntadaDraftsTest(OfficeCase):
                 self.fail(f"Estado esperado: {target}. Último status: {status}")
             time.sleep(0.02)
 
-    def test_tools_exist_but_no_portal_is_enabled_by_default(self):
+    def test_defaults_require_permission_and_can_be_disabled(self):
+        self.configured = ("tjba-1g", "trf1-1g", "tjsc-1g", "tjdft-1g", PORTAL)
+        with TestClient(self.app_for(), base_url=BASE) as client:
+            _, send = self.connect(client)
+            assert self.ok(send, "list_portais", contracts.JuntadaFilingPortals) == {"portals": []}
+            for portal in self.configured:
+                self.store.set_filing_permission(
+                    "office-a", EMAIL, portal, allow=True, user_ref=protocolo.user_ref(self.vault, "office-a", EMAIL)
+                )
+            assert self.ok(send, "list_portais", contracts.JuntadaFilingPortals) == {
+                "portals": ["tjba-1g", "tjsc-1g", "trf1-1g"]
+            }
+        with TestClient(self.app_for({}), base_url=BASE) as client:
+            _, send = self.connect(client)
+            assert self.ok(send, "list_portais", contracts.JuntadaFilingPortals) == {"portals": []}
+
+    def test_tools_exist_but_unvalidated_portal_is_disabled(self):
         self.grant()
         with TestClient(self.app_for(), base_url=BASE) as client:
             _, send = self.connect(client)

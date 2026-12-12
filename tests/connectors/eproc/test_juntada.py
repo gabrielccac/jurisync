@@ -19,6 +19,47 @@ var writeUrl='controlador_ajax.php?acao_ajax=preparar_movimentacao&hash=abc';
 </script>"""
 
 
+def test_future_movement_checks_case_owner_and_never_submits(monkeypatch):
+    number = "00000010020268240001"
+    token = "a" * 32
+    action = (
+        f"processo_movimento_consultar&acao_origem=processo_consultar&acao_retorno=processo_consultar"
+        f"&txtNumProcesso={number}&idProcessoPendenteMovimentacao=&hash={token}"
+    )
+    html = FORM.replace("processo_movimento_consultar", action).replace(
+        "</form>",
+        f"""
+    <input name="acao" type="hidden" value="{j.MOVEMENT}">
+    <input name="hdnSinJaSolicitadoUsuarioPrepararMovimentacao" value="N">
+    <input name="hdnIdUsuarioPrepararMovimentacao" value="">
+    <script>exibirSubFrm('controlador.php?acao={j.OWNER}&txtNumProcesso={number}&idUsuarioPrepararMovimentacao=&hash={token}');
+    document.getElementById('acao').value = '{j.PREPARE}';
+    document.getElementById('frmProcessoLista').submit();</script></form>""",
+    )
+    option = '<option value="12" selected>Fictício</option>'
+    calls = []
+
+    def read(session, method, url, *, portal, actions):
+        assert method == "GET" and actions == {j.OWNER}
+        calls.append(url)
+        return f'<select id="selIdUsuarioPrepararMovimentacao">{option}</select>', None
+
+    monkeypatch.setattr(j.client, "fetch", read)
+    assert j.preparation_target(None, PORTAL, TARGET, html, CNJ)[1] == "12"
+    for bad in (
+        html.replace(j.PREPARE, "peticionar"),
+        html.replace(number, "00000020020268240001"),
+        html.replace("idProcessoPendenteMovimentacao=", "idProcessoPendenteMovimentacao=5"),
+        html.replace("</form>", '<input type="checkbox" checked></form>'),
+    ):
+        with pytest.raises(FilingNeedsHuman):
+            j.preparation_target(None, PORTAL, TARGET, bad, CNJ)
+    assert len(calls) == 1
+    option *= 2
+    with pytest.raises(FilingNeedsHuman):
+        j.preparation_target(None, PORTAL, TARGET, html, CNJ)
+
+
 def test_exact_movement_link():
     link = f'<a href="{TARGET}">Movimentar/Peticionar</a>'
     assert j.movement_url(link, BASE, PORTAL, CNJ) == TARGET

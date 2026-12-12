@@ -56,10 +56,29 @@ No TJSC 1G a conferência consultou a carteira e as movimentações pendentes, v
 o número no formulário e obteve os 327 tipos do evento PETIÇÃO. Os dois botões de
 preparo da tela executam a mesma ação. O contador de documentos começa em zero.
 A tela pediu a escolha do usuário da movimentação futura. O formulário auxiliar
-apresentou uma única opção já selecionada. Nenhuma seleção foi enviada.
+apresentou uma única opção já selecionada. O comando confere o destino do formulário,
+o número do processo, o campo de movimentação pendente vazio e a ação específica
+de preparação futura. Ele recusa seleções adicionais e responsáveis ambíguos.
+Nenhuma seleção foi enviada.
 
-Esses quatro portais continuam fora da lista hospedada de juntadas. A disponibilidade
-de iniciais é controlada separadamente.
+## Preparo hospedado de juntada
+
+O registro padrão desta branch inclui TJBA 1G, TRF1 1G e TJSC 1G. A conta precisa de
+login configurado e permissão de Protocolo para o portal. A opção de inicial é
+independente. TJDFT 1G permanece sem preparo de juntada por falta de processo no Acervo.
+
+| Portal | Pedido | Principal | Anexo |
+| --- | --- | --- | --- |
+| TJBA 1G | `peticao` | `peticao` (Petição) | `anexo` (Outros documentos) |
+| TRF1 1G | `peticao` | `peticao` (Manifestação) | `anexo` (Documentos Diversos) |
+| TJSC 1G | `52` (PETIÇÃO) | `13` (PETIÇÃO) | `262` (Anexo) |
+
+Os três perfis aceitam PDFs sem seleção de sigilo. No PJe, use nomes distintos e
+omita a descrição do anexo ou use o nome sem extensão. No TJSC, coloque o principal
+primeiro e use descrições de até 100 caracteres ASCII imprimíveis. O adaptador
+atribui nomes técnicos aos PDFs e usa as descrições para conferência. O perfil
+atual exige a lista de pendências vazia ao criar e uma única linha ao excluir.
+Se houver outras pendências, o preparo para e pede conferência.
 
 ## Exclusão da minuta no TJBA 1G
 
@@ -83,29 +102,61 @@ o ID do documento e a linha do anexo.
    estiver paginada, incompleta ou ambígua, interrompa e preserve o registro de criação.
    Não repita uma escrita sem confirmar o efeito da tentativa anterior.
 
-O teste ao vivo confirmou os passos individuais e a ausência final em duas sessões.
-O encadeamento automático foi testado offline. O teste não assinou ou protocolou
-documentos e não criou uma segunda minuta. A validação cobre a remoção do resíduo
-após a retirada do PDF. Ainda falta validar o ciclo direto com o PDF intacto antes
-de habilitar o preparo hospedado.
+O primeiro teste confirmou os passos individuais e a ausência final em duas sessões
+após a retirada do PDF. No teste seguinte, o adaptador salvou o principal e um anexo.
+Outra sessão confirmou a identidade da minuta, os nomes, a ordem e os tipos.
+O PJe pode abrir o editor de texto por padrão. A troca para PDF deve preservar a grade
+de anexos e usar o ViewState atualizado. A verificação remota não comprova os hashes
+dos arquivos. O adaptador registra essa limitação.
+
+A exclusão automática parou após a remoção do anexo. Outra sessão confirmou que
+o principal continuava pendente, sem anexos. Com autorização para remover somente
+esse resíduo, a retomada conferiu ID, marcador e estado do principal com PDF intacto
+e o excluiu pela grade. Duas sessões independentes confirmaram editor vazio e ausência do ID.
+
+### TRF1 1G
+
+O teste usou uma única minuta. A grade tem uma coluna a mais antes do ID. A releitura
+do seletor após salvar o principal identificou **Documentos Diversos**. A remoção individual
+exige `ajaxSingle` apontando para o mesmo botão da linha. As verificações interromperam
+o teste antes das respectivas ações até o ajuste do perfil. A retomada confirmou os dois
+PDFs e uma sessão independente confirmou a remoção do principal e do anexo.
+
+### TJSC 1G
+
+Após confirmar a seleção dos dois PDFs, a lista de movimentações ainda estava vazia,
+mas o editor reaberto já continha ambos. A retomada conferiu os dois IDs, nomes,
+descrições, tipos, ordem e nível de sigilo antes de usar **Preparar Movimentação**.
+A ação observada foi `preparar_processo_futura_movimentacao_movimentar`. A resposta
+redirecionou para o processo sem devolver o ID da pendência.
+
+Outra sessão encontrou a movimentação em **Movimentações pendentes**. O ID do checkbox,
+o link de consulta e a ação de desativar identificaram a mesma linha. Na reabertura,
+o processo, o evento e os dois documentos corresponderam aos registros anteriores.
+Após desativar a linha, uma nova sessão confirmou a lista vazia e zero documentos no
+editor, sem os IDs ou nomes usados no teste.
+
+Os testes práticos cobriram os passos dos conectores com retomadas. A integração com
+as ferramentas hospedadas foi testada offline. Nenhum teste assinou ou protocolou
+documentos. A visibilidade para outros perfis permanece sem validação.
 
 ## Comparação
 
 | Motor | Entrada observada | Peça e classificação | Guarda sem assinatura | Ação final a bloquear no preparo |
 | --- | --- | --- | --- | --- |
-| PJe JSF | Acervo → Peticionar nos autos → Juntar documentos no TJBA | PDF principal 10 MB ou editor HTML. 56 tipos do principal | TJBA 1G confirmou persistência, ID e exclusão pela grade Documentos. TJDFT e TRF1 aguardam validação | Assinar documento(s), segundo o manual do TJDFT |
+| PJe JSF | Acervo → Peticionar nos autos → Juntar documentos no TJBA | PDF principal 10 MB ou editor HTML. 56 tipos do principal | TJBA e TRF1 1G confirmaram persistência, ID e exclusão pela grade Documentos. TJDFT aguarda processo | Assinar documento(s), segundo o manual do TJDFT |
 | PJe-JT KZ | Processo → Peticionar, minuta de funcionalidade `A` | PDF 10 MB ou HTML. Catálogo distingue principal de anexo | GET da minuta no mesmo editor e ação de exclusão por ID do documento no código da tela. Os dois GETs de metadados voltaram vazios | Assinar documento e juntar ao processo |
-| Eproc | Detalhe → Movimentar/Peticionar ou Petição/Movimentação Individual | Evento e tipo/sigilo por arquivo. PDF 11 MB | Preparar Movimentação e lista Movimentações pendentes. Desativação por ID da linha exposta no código | Peticionar no formulário ou na lista de pendentes |
+| Eproc | Detalhe → Movimentar/Peticionar ou Petição/Movimentação Individual | Evento e tipo/sigilo por arquivo. PDF 11 MB | Preparar Movimentação e lista Movimentações pendentes. Desativação por ID e limpeza confirmadas no TJSC 1G | Peticionar no formulário ou na lista de pendentes |
 
-## Proposta para o preparo
+## Diretrizes para ampliar o preparo
 
-A entrada de juntada deve aceitar `portal`, `processoNumero` e `tipo` da petição ou evento. A lista de `documentos` deve ter um principal e zero ou mais anexos. Cada item leva referência de artefato do tenant, papel, tipo e descrição, além de sigilo quando o portal e o tipo permitirem. O principal pode herdar o tipo da petição nos dois PJe se o catálogo confirmar essa ligação. No Eproc, o evento e o tipo do documento principal continuam campos distintos. Para o primeiro recorte, PDF satisfaz o pedido comum. A ordem no Eproc pode seguir principal primeiro, com os demais documentos na sequência pedida.
+A entrada de juntada deve aceitar `portal`, `processo` e `tipo` da petição ou evento. A lista de `documentos` deve ter um principal e zero ou mais anexos. Cada item leva referência de artefato do tenant, papel, tipo e descrição, além de sigilo quando o portal e o tipo permitirem. O principal pode herdar o tipo da petição nos dois PJe se o catálogo confirmar essa ligação. No Eproc, o evento e o tipo do documento principal continuam campos distintos. Para o primeiro recorte, PDF satisfaz o pedido comum. A ordem no Eproc pode seguir principal primeiro, com os demais documentos na sequência pedida.
 
 Modele essa entrada com os modelos estritos de preparo em `core/filing/`. O `FilingDraft` intermediário atual descreve um caminho `submit`. Use o ciclo `draft_only` da inicial em `hosted/initial_drafts.py` e `core/filing/runner.py`, com snapshots, checkpoints, lease por tarefa, retomada, inspeção e exclusão. Resolva os PDFs por tenant em `core/artifacts.py`. Habilite cada adapter só para as instalações em que a criação, a releitura e a remoção de um rascunho em andamento forem comprovadas. A assinatura e o envio ficam no portal, pelo advogado.
 
 1. **Conferir o alvo.** Resolva o CNJ no Acervo ou na Relação, confirme representação, instância e identidade da sessão e consulte apenas metadados autorizados. Leia os catálogos da instalação, por formato ou evento, antes de tocar no rascunho. Se o evento exigir escolher prazo ou expediente, encaminhe ao advogado sem abrir ato de comunicação. Preserve o bloco `ciencia` nas tools de leitura conforme o contrato existente.
 2. **Vincular o rascunho.** Use uma identidade composta por tenant, portal, processo e ID do rascunho. Leia a lista de pendências antes da primeira escrita. No JSF, ache uma linha de documento não assinado do processo e prove seu ID e vínculo com o principal. No KZ, leia os metadados da minuta `A` e prove que o ID do documento pertence ao preparo atual. No Eproc, prove o ID da linha em Movimentações pendentes e sua chave de reabertura, além do evento e documentos. Se houver rascunho anterior sem vínculo ao job ou criação de resultado ambíguo, peça reconciliação pela inspeção. Preserve o rascunho que já estava no processo.
 3. **Preparar e conferir.** No JSF, o adapter precisa do fluxo de seleção do principal, gravação e classificação dos anexos, e dos controles de releitura da instalação. No KZ, precisa dos metadados e do conteúdo da minuta `A`, mais o vínculo dos anexos. No Eproc, precisa do evento, da seleção ordenada com tipo/sigilo por arquivo, da preparação futura e da releitura da movimentação. Confira identidade do alvo, estado sem assinatura, principal, tipos, sequência, sigilo e metadados dos arquivos. Verifique o hash quando houver uma leitura segura dos bytes. Use o aviso existente quando só os metadados puderem ser conferidos.
-4. **Reabrir ou excluir.** Reconstrua a entrada autenticada a partir do ID já confirmado, renovando chaves da sessão. Mostre ao advogado onde revisar e assinar no portal. Para excluir, releia o alvo e confirme que ele pertence ao job, ao mesmo processo e ainda está pendente. Use a remoção da minuta KZ, a desativação da pendência Eproc ou o controle JSF que a validação futura confirmar. Após a operação, confira a ausência da mesma pendência. Uma resposta ambígua pede inspeção antes de repetir.
+4. **Reabrir ou excluir.** Reconstrua a entrada autenticada a partir do ID já confirmado, renovando chaves da sessão. Mostre ao advogado onde revisar e assinar no portal. Para excluir, releia o alvo e confirme que ele pertence ao job, ao mesmo processo e ainda está pendente. Use a remoção da minuta KZ, a desativação da pendência Eproc ou a exclusão JSF pela grade Documentos. Após a operação, confira a ausência da mesma pendência. Uma resposta ambígua pede inspeção antes de repetir.
 
 O preparo gravará dados em um processo em andamento. A visibilidade da pendência para outros perfis e o tratamento de arquivos sigilosos precisam ser validados em caso de teste antes de habilitar cada adapter. Mudanças manuais entre preparo, retomada e exclusão podem alterar a ordem, o conteúdo ou o estado da minuta. Confira o estado imediatamente antes de excluir, recuse alterações em minutas alheias e use o checkpoint para evitar anexos ou petições duplicados após interrupções. A automação deve manter assinatura, envio, ciência e resposta a expediente fora do fluxo de preparo.

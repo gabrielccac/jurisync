@@ -22,6 +22,7 @@ DOCUMENTS = "navbar:linkAbaDocumentos"
 TYPE = "cbTDDecoration:cbTD"
 DESCRIPTION = "ipDescDecoration:ipDesc"
 FORM = "formularioUpload"
+SUPPORTED = frozenset({"tjba-1g", "trf1-1g"})
 
 
 def _editor(html: str) -> Tag:
@@ -152,7 +153,68 @@ def find_petition(session: Any, portal: str, number: str) -> str | None:
 
 
 def open_editor(session: Any, portal: str, number: str, *, process_id: str | None = None) -> str:
-    return _open_tab(session, portal, number, process_id, TAB)
+    html = _open_tab(session, portal, number, process_id, TAB)
+    form = _editor(html)
+    # The default HTML view can hide an intact PDF. Never discard an existing attachment grid.
+    if process_id and not form.select_one("#btn-assinador") and not editor_empty(html):
+        _check_edits(form)
+        return _render_pdf(session, portal, html)
+    return html
+
+
+def _require_view(value: object) -> None:
+    if not value:
+        raise FilingNeedsHuman("O PJe não confirmou o formato da minuta.")
+
+
+def _render_pdf(session: Any, portal: str, html: str) -> str:
+    doc = BeautifulSoup(html, "html.parser")
+    if editor_empty(html):
+        return html
+    fields = jsf.form_fields(html, FORM)
+    state = jsf.view_state(html)
+    if fields.get("raTipoDocPrincipal") == "HTML":
+        controls = doc.select('input[name="raTipoDocPrincipal"][value="PDF"]')
+        _require_view(len(controls) == 1 and not controls[0].has_attr("disabled"))
+        form, container, params = jsf.a4j_submit(str(controls[0].get("onclick") or controls[0].get("onchange") or ""))
+        _require_view(
+            form == FORM
+            and not container
+            and params.get("ajaxSingle") == "raTipoDocPrincipal"
+            and len(params) == 2
+            and any(re.fullmatch(r"j_id\d+", key) and value == key for key, value in params.items())
+        )
+        fields["raTipoDocPrincipal"] = "PDF"
+        fragment = response_html(
+            jsf.post(
+                session,
+                portals.pje(portal).url(DETAIL),
+                {
+                    "AJAXREQUEST": "_viewRoot",
+                    **fields,
+                    **params,
+                    "javax.faces.ViewState": state,
+                    "AJAX:EVENTS_COUNT": "1",
+                },
+                label="PJe conferir PDF",
+            )
+        )
+        state = jsf.latest_state(fragment, state)
+        replacement = BeautifulSoup(fragment, "html.parser").find(id="divArquivos")
+        original = doc.find(id="divArquivos")
+        if not replacement or not original:
+            raise FilingNeedsHuman("O PJe não confirmou o painel do PDF.")
+        original.replace_with(replacement)
+        for radio in doc.select('input[name="raTipoDocPrincipal"]'):
+            if radio.get("value") == "PDF":
+                radio["checked"] = "checked"
+            else:
+                radio.attrs.pop("checked", None)
+
+    _require_view(fields.get("raTipoDocPrincipal") == "PDF")
+    for field in doc.select('input[name="javax.faces.ViewState"]'):
+        field["value"] = state
+    return str(doc)
 
 
 def _open_tab(session: Any, portal: str, number: str, process_id: str | None, tab: str) -> str:
@@ -179,14 +241,18 @@ def _document_rows(html: str) -> dict[str, Tag]:
     if (
         len(grids) != 1
         or grids[0].select_one('[class*="rich-datascr"], tfoot a, tfoot button')
-        or len(grids[0].select("thead th")) != 11
+        or len(grids[0].select("thead th")) not in (11, 12)
     ):
         raise FilingNeedsHuman("O PJe não mostrou a grade completa de documentos.")
+    headers = [th.get_text(" ", strip=True) for th in grids[0].select("thead th")]
+    offset = len(headers) - 11
+    if offset and (headers[1] != "Id" or headers[7:9] != ["Documento", "Tipo"]):
+        raise FilingNeedsHuman("O PJe não confirmou as colunas da grade de documentos.")
     rows = grids[0].select('tbody[id="processoDocumentoGridList:tb"] > tr')
     result: dict[str, Tag] = {}
     for row in rows:
         cells = row.find_all("td", recursive=False)
-        key = cells[0].get_text(strip=True) if len(cells) == 11 else ""
+        key = cells[offset].get_text(strip=True) if len(cells) == len(headers) else ""
         if not re.fullmatch(r"\d+", key) or key in result:
             raise FilingNeedsHuman("O PJe não confirmou a identificação de cada documento.")
         result[key] = row
@@ -199,7 +265,7 @@ def _delete_fields(html: str, expected: PendingDraft, label: str) -> dict[str, s
     row = _document_rows(html).get(expected.document_id)
     if row is None or expected.attachments:
         raise FilingNeedsHuman("A minuta não foi encontrada ou ainda tem anexos.")
-    cells = row.find_all("td", recursive=False)
+    cells = row.find_all("td", recursive=False)[-11:]
     # Inspect the pending control's target as metadata only. Never follow it.
     pending = cells[10].select('a[href*="/assinaDocumento.seam?"]')
     if (
@@ -245,7 +311,7 @@ def _delete_fields(html: str, expected: PendingDraft, label: str) -> dict[str, s
 
 def remove_main(session: Any, portal: str, number: str, expected: PendingDraft) -> None:
     """Delete the pending row in Documentos. Excluir PDF did not remove the pending row."""
-    if portal != "tjba-1g" or expected.attachments:
+    if portal not in SUPPORTED or expected.attachments:
         raise FilingNeedsHuman("Confira o portal e remova os anexos antes de excluir a minuta.")
     editor = open_editor(session, portal, number, process_id=expected.process_id)
     _check_edits(_editor(editor))
@@ -302,7 +368,7 @@ def _check_edits(form: Tag) -> None:
         raise FilingNeedsHuman("O PJe mostra edição ou seleção adicional na minuta.")
 
 
-def _remove_fields(html: str, expected: PendingDraft) -> dict[str, str]:
+def _remove_fields(html: str, expected: PendingDraft, portal: str = "tjba-1g") -> dict[str, str]:
     """Resolve only the last attachment in the exact still-pending collection."""
     form = _editor(html)
     if not expected.attachments or not _same_pending(form, pending_draft(html), expected):
@@ -315,14 +381,19 @@ def _remove_fields(html: str, expected: PendingDraft) -> dict[str, str]:
         raise FilingNeedsHuman("O PJe não confirmou o botão individual de exclusão do anexo.")
     script = str(links[0].get("onclick", ""))
     source, container, action = jsf.a4j_submit(script)
+    params = {control: control}
+    callback = "removerArquivo(event, this)"
+    if portal == "trf1-1g":
+        params["ajaxSingle"] = control
+        callback = "acaoSincronizarDropzoneAposRemocao();removeComplete();"
     if (
         source != FORM
         or not container
         or not re.fullmatch(r"j_id\d+", container)
-        or action != {control: control}
+        or action != params
         or script.count("A4J.AJAX.Submit(") != 1
         or "documento anexo?" not in script
-        or "removerArquivo(event, this)" not in script
+        or callback not in script
     ):
         raise FilingNeedsHuman("O PJe não confirmou a ação de exclusão individual.")
     fields = jsf.form_fields(str(form), FORM)
@@ -334,17 +405,17 @@ def _remove_fields(html: str, expected: PendingDraft) -> dict[str, str]:
         **fields,
         "AJAXREQUEST": container,
         "javax.faces.ViewState": jsf.view_state(str(form)),
-        control: control,
+        **params,
         "AJAX:EVENTS_COUNT": "1",
     }
 
 
 def remove_last_attachment(session: Any, portal: str, number: str, expected: PendingDraft) -> None:
     """One targeted post. The caller must inspect the full tab in a new session before proceeding."""
-    if portal != "tjba-1g":
+    if portal not in SUPPORTED:
         raise FilingNeedsHuman("A exclusão individual ainda não foi validada neste portal.")
     html = open_editor(session, portal, number, process_id=expected.process_id)
-    payload = _remove_fields(html, expected)
+    payload = _remove_fields(html, expected, portal)
     jsf.post(session, portals.pje(portal).url(DETAIL), payload, label="PJe excluir anexo da minuta")
 
 
@@ -352,7 +423,7 @@ def delete_pending(
     fresh_session: Callable[[], AbstractContextManager[Any]], portal: str, number: str, expected: PendingDraft
 ) -> None:
     """Use the saved identity throughout. Each subsequent write requires a fresh read of the remaining items."""
-    if portal != "tjba-1g":
+    if portal not in SUPPORTED:
         raise FilingNeedsHuman("A exclusão de minuta ainda não foi validada neste portal.")
     remaining = expected
     written = False

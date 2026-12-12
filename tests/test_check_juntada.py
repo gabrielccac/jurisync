@@ -42,3 +42,18 @@ def test_eproc_rejects_type_outside_event_and_closes_session(monkeypatch):
     with pytest.raises(InputError):
         cli.check(request_for("tjsc-1g", "52", "2"))
     session.close.assert_called_once()
+
+
+def test_eproc_checks_owner_without_returning_identity(monkeypatch):
+    session = MagicMock()
+    monkeypatch.setattr(cli.eproc_sessions, "fresh_login", lambda *args: (session, "panel", "url"))
+    monkeypatch.setattr(cli.eproc, "open_editor", lambda *args: ("target", "form"))
+    catalog = JuntadaCatalog({"52": "PETIÇÃO"}, {"13": JuntadaDocumentType("PETIÇÃO")}, {})
+    monkeypatch.setattr(cli.eproc, "petition_catalog", lambda *args: catalog)
+    check = MagicMock(return_value=("destination", "123"))
+    monkeypatch.setattr(cli.eproc, "preparation_target", check)
+    request = request_for("tjsc-1g", "52", "13")
+    result = cli.check(request)
+    check.assert_called_once_with(session, "tjsc-1g", "target", "form", request.processo)
+    assert result == {"formulario": True, "tipos_disponiveis": 1, "tipos_anexos_conferidos": True}
+    session.close.assert_called_once()

@@ -16,6 +16,85 @@ from jurisync.core.filing.juntada import JuntadaCatalog, JuntadaDocumentType
 from jurisync.core.filing.models import FilingNeedsHuman
 
 MOVEMENT = "processo_movimento_consultar"
+OWNER = "preparar_processo_futura_movimentacao_subfrm"
+PREPARE = "preparar_processo_futura_movimentacao_movimentar"
+
+
+def _route(target: str, path: str, portal: str, params: dict[str, str]) -> str:
+    url = urljoin(target, path)
+    query = parse_qs(urlsplit(url).query, keep_blank_values=True)
+    token = query.pop("hash", [])
+    if (
+        len(token) != 1
+        or not re.fullmatch(r"[a-fA-F0-9]{32}", token[0])
+        or query != {key: [value] for key, value in params.items()}
+    ):
+        raise FilingNeedsHuman("O destino da preparação não corresponde ao processo.")
+    return client.require_route(url, {params["acao"]}, portal=portal)
+
+
+def preparation_target(
+    session: Any, portal: str, target: str, html: str, number: str, *, staged: int = 0
+) -> tuple[str, str]:
+    """Resolve only the future-movement form and its single preselected owner, without submitting it."""
+    check_form(html, number, staged=staged)
+    page = BeautifulSoup(html, "html.parser")
+    form = page.select("form#frmProcessoLista")[0]
+    actions = form.select('[name="acao"]')
+    scripts = "\n".join(el.get_text() for el in page.select("script:not([src])"))
+    if (
+        portal != "tjsc-1g"
+        or str(form.get("method")).lower() != "post"
+        or len(actions) != 1
+        or actions[0].get("type") != "hidden"
+        or actions[0].get("value") != MOVEMENT
+        or form.select_one('input[type="checkbox"][checked], input[type="radio"][checked]')
+        or not form.select_one('input[name="hdnSinJaSolicitadoUsuarioPrepararMovimentacao"][value="N"]')
+        or not form.select_one('input[name="hdnIdUsuarioPrepararMovimentacao"][value=""]')
+        or not re.search(
+            r"document\.getElementById\('acao'\)\.value\s*=\s*'"
+            + PREPARE
+            + r"';\s*document\.getElementById\('frmProcessoLista'\)\.submit\(\)",
+            scripts,
+        )
+    ):
+        raise FilingNeedsHuman("Confira a ação de preparação, o responsável e as seleções da movimentação.")
+    digits = cnj.digits(number)
+    destination = _route(
+        target,
+        str(form.get("action", "")),
+        portal,
+        {
+            "acao": MOVEMENT,
+            "acao_origem": "processo_consultar",
+            "acao_retorno": "processo_consultar",
+            "txtNumProcesso": digits,
+            "idProcessoPendenteMovimentacao": "",
+        },
+    )
+    links = set(re.findall(r"""controlador\.php\?acao=""" + OWNER + r"""&[^'"\s<>]+""", unescape(scripts)))
+    if len(links) != 1:
+        raise FilingNeedsHuman("O Eproc não confirmou o seletor de responsável.")
+    url = _route(
+        target,
+        links.pop(),
+        portal,
+        {
+            "acao": OWNER,
+            "txtNumProcesso": digits,
+            "idUsuarioPrepararMovimentacao": "",
+        },
+    )
+    body, error = client.fetch(session, "GET", url, portal=portal, actions={OWNER})
+    choices = BeautifulSoup(body, "html.parser").select("#selIdUsuarioPrepararMovimentacao option") if not error else []
+    if (
+        len(choices) != 1
+        or not choices[0].has_attr("selected")
+        or choices[0].has_attr("disabled")
+        or not re.fullmatch("[0-9]+", str(choices[0].get("value", "")))
+    ):
+        raise FilingNeedsHuman("O Eproc não confirmou um único responsável pela minuta.")
+    return destination, str(choices[0]["value"])
 
 
 def movement_url(detail: str, url: str, portal: str, number: str) -> str:
@@ -35,7 +114,7 @@ def movement_url(detail: str, url: str, portal: str, number: str) -> str:
     return links.pop()
 
 
-def check_form(html: str, number: str) -> None:
+def check_form(html: str, number: str, *, staged: int = 0) -> None:
     forms = BeautifulSoup(html, "html.parser").select("form#frmProcessoLista")
     if len(forms) != 1:
         raise FilingNeedsHuman("O Eproc não apresentou o formulário de movimentação.")
@@ -58,12 +137,15 @@ def check_form(html: str, number: str) -> None:
     ):
         raise FilingNeedsHuman("O Eproc não ofereceu a opção Preparar Movimentação.")
     if any(field.get("value") for field in form.select("#numIdMinuta, #idProcessoPendenteMovimentacao")) or any(
-        field.get("value") not in ("", "0") for field in form.select("#hdnNumDocumentos")
+        field.get("value") not in (("", "0") if not staged else (str(staged),))
+        for field in form.select("#hdnNumDocumentos")
     ):
         raise FilingNeedsHuman("O formulário já contém uma minuta ou documentos.")
 
 
-def open_editor(session: Any, panel_html: str, panel_url: str, portal: str, number: str) -> tuple[str, str]:
+def open_editor(
+    session: Any, panel_html: str, panel_url: str, portal: str, number: str, *, staged: int = 0
+) -> tuple[str, str]:
     listing = report.list_processes(
         session=session,
         panel_html=panel_html,
@@ -93,7 +175,7 @@ def open_editor(session: Any, panel_html: str, panel_url: str, portal: str, numb
     body, error = client.fetch(session, "GET", target, portal=portal, actions={MOVEMENT})
     if error:
         raise FilingNeedsHuman("O Eproc não abriu a movimentação do processo.")
-    check_form(body, number)
+    check_form(body, number, staged=staged)
     return target, body
 
 

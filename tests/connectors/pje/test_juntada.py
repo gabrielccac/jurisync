@@ -86,6 +86,17 @@ A4J.AJAX.Submit('formularioUpload',event,{{'containerId':'j_id15','oncomplete':f
 </form>""".replace("&amp;", "&")
 
 
+def test_trf1_single_attachment_event_is_bound_to_the_same_control():
+    page = PENDING.replace("removerArquivo(event, this);", "acaoSincronizarDropzoneAposRemocao();removeComplete();")
+    page = page.replace("'parameters':{", "'parameters':{'ajaxSingle':'" + REMOVE + "',")
+    fields = j._remove_fields(page, EXPECTED, "trf1-1g")
+    assert fields["ajaxSingle"] == fields[REMOVE] == REMOVE
+    with pytest.raises(FilingNeedsHuman):
+        j._remove_fields(page, EXPECTED, "tjba-1g")
+    with pytest.raises(FilingNeedsHuman):
+        j._remove_fields(page.replace("'ajaxSingle':'j_id31:0", "'ajaxSingle':'j_id31:1"), EXPECTED, "trf1-1g")
+
+
 def test_removal_is_bound_to_pending_row(monkeypatch):
     assert j.pending_draft(PENDING) == EXPECTED
     monkeypatch.setattr(j, "open_editor", lambda *args, **kwargs: PENDING)
@@ -138,6 +149,39 @@ GRID = f"""<table id="processoDocumentoGridList"><thead><tr>{"<th></th>" * 11}</
 <a id="{DELETE}" title="Excluir" onclick="if(!confirm('Deseja realmente excluir o documento?'))return false;
 A4J.AJAX.Submit('{FID}',event,{{'parameters':{{'{DELETE}':'{DELETE}','ajaxSingle':'{DELETE}'}}}})"></a>
 </form></td></tr></tbody></table>"""
+
+
+def test_extra_column_requires_exact_trf1_headers():
+    headers = ["", "Id", "", "", "", "", "", "Documento", "Tipo", "", "", ""]
+    grid = GRID.replace("<th></th>" * 11, "".join(f"<th>{name}</th>" for name in headers))
+    grid = grid.replace("<td>101", "<td></td><td>101")
+    assert j._delete_fields(grid, MAIN, "Petição")[DELETE] == DELETE
+    with pytest.raises(FilingNeedsHuman):
+        j._delete_fields(grid.replace(">Id<", ">Outro<"), MAIN, "Petição")
+
+
+def test_pdf_reopen_preserves_attachment_grid_and_latest_state(monkeypatch):
+    html = f"""<form id="formularioUpload"><input name="javax.faces.ViewState" value="old">
+    <input name="{j.DESCRIPTION}" value="Petição fictícia"><select name="{j.TYPE}">
+    <option value="1" selected>Petição</option></select>
+    <input type="radio" name="raTipoDocPrincipal" value="HTML" checked>
+    <input type="radio" name="raTipoDocPrincipal" value="PDF" onclick="{change("raTipoDocPrincipal", "j_id2")}">
+    <div id="divArquivos"></div><div data-dz-name="anexo.pdf"></div></form>"""
+    fragment = (
+        '<input name="javax.faces.ViewState" value="fresh"><div id="divArquivos"><a id="btnDownloadPdf"></a></div>'
+    )
+    calls = []
+
+    def post(session, url, fields, **kwargs):
+        calls.append(fields)
+        return SimpleNamespace(text=fragment, content=None)
+
+    monkeypatch.setattr(j.jsf, "post", post)
+    view = j._render_pdf(None, "tjba-1g", html)
+    assert "anexo.pdf" in view and "btnDownloadPdf" in view
+    assert j.jsf.view_state(view) == "fresh"
+    j._render_pdf(None, "tjba-1g", view)
+    assert len(calls) == 1
 
 
 def test_only_row_deletion_command():
@@ -231,7 +275,7 @@ def test_uncertain_attachment_removal_stops_before_main(monkeypatch, timeout):
 
 def test_unvalidated_portal_and_reassigned_case_stop_before_any_action(monkeypatch):
     with pytest.raises(FilingNeedsHuman):
-        j.delete_pending(lambda: nullcontext(None), "trf1-1g", CNJ, EXPECTED)
+        j.delete_pending(lambda: nullcontext(None), "tjdft-1g", CNJ, EXPECTED)
     monkeypatch.setattr(j, "find_petition", lambda *args: LINK)
     with pytest.raises(FilingNeedsHuman):
         j.open_editor(None, "tjba-1g", CNJ, process_id="18")

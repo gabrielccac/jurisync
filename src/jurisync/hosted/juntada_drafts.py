@@ -6,6 +6,8 @@ from typing import Annotated
 from pydantic import Field
 
 from jurisync import portals
+from jurisync.connectors.eproc.filing.juntada_adapter import EprocJuntadaAdapter
+from jurisync.connectors.pje.filing.juntada_adapter import JsfJuntadaAdapter
 from jurisync.core import credentials
 from jurisync.core.contracts import (
     JuntadaFilingJob,
@@ -32,9 +34,15 @@ class JuntadaDrafts:
     def __init__(self, initial: InitialDrafts, adapters: Mapping[str, JuntadaAdapter] | None = None) -> None:
         self.initial = initial
         # An installation registers its adapter only after validating the catalog and the draft lifecycle.
+        if adapters is None:
+            adapters = {
+                "tjba-1g": JsfJuntadaAdapter("tjba-1g", initial.open_juntada),
+                "trf1-1g": JsfJuntadaAdapter("trf1-1g", initial.open_juntada),
+                "tjsc-1g": EprocJuntadaAdapter(initial.open_juntada),
+            }
         self.preparations = {
             portal: JuntadaPreparation(adapter, initial.files, self._authorize_snapshot)
-            for portal, adapter in (adapters or {}).items()
+            for portal, adapter in adapters.items()
             if adapter.catalog.petition_types and adapter.catalog.principal_types
         }
 

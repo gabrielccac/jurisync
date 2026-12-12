@@ -160,6 +160,62 @@ class Pending:
     row: Tag
 
 
+def upload_pdf(
+    session: Session,
+    portal: str,
+    upload_path: str,
+    page: Page,
+    sequence: int,
+    name: str,
+    pdf: bytes,
+    *,
+    number: str = "",
+) -> str:
+    pattern = r"""incrementNome:\s*'([0-9]+)'"""
+    increments = {i for script in page.soup.find_all("script") for i in re.findall(pattern, script.get_text())}
+    if len(increments) != 1:
+        raise PortalUnavailable("O Eproc não apresentou a configuração esperada do upload.")
+    root: str = portals.eproc(portal).root
+    url = require_url(
+        urljoin(page.url, upload_path),
+        hosts={portals.eproc(portal).host},
+        path=root + upload_path,
+        label="upload Eproc",
+    )
+    if urlsplit(url).query:
+        raise PortalUnavailable("O Eproc apresentou um endereço inesperado para o upload.")
+    try:
+        response = session.post(
+            url,
+            params={
+                "label": "&nbsp;Escolher arquivo",
+                "listarCompletos": "nao",
+                "campo": str(sequence),
+                "incrementNome": increments.pop(),
+                "navegador": "Netscape",
+                "numProcesso": number,
+                "qqfile": name,
+            },
+            data=pdf,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "X-Requested-With": "XMLHttpRequest",
+                "X-File-Name": quote(name),
+            },
+            allow_redirects=False,
+            impersonate=IMPERSONATE,
+            timeout=TIMEOUT,
+        )
+    except RequestException:
+        raise PortalUnavailable("O upload de PDF no Eproc foi interrompido.") from None
+    log_request("POST", url, response.status_code)
+    saved = DraftSession._json(response)
+    filename = saved.get("nome") if isinstance(saved, dict) and saved.get("success") is True else None
+    if not isinstance(filename, str) or not re.fullmatch(r"[^/\\\x00-\x1f]+\.pdf", filename, re.I):
+        raise FilingNeedsHuman("O Eproc não confirmou o armazenamento temporário do PDF.")
+    return filename
+
+
 class DraftSession:
     def __init__(
         self, profile: FilingProfile, session: Session, panel_html: str, panel_url: str, *, read_only: bool = False
@@ -407,50 +463,7 @@ class DraftSession:
         )
 
     def _upload(self, page: Page, sequence: int, name: str, pdf: bytes) -> str:
-        p = self.profile
-        pattern = r"""incrementNome:\s*'([0-9]+)'"""
-        increments = {i for script in page.soup.find_all("script") for i in re.findall(pattern, script.get_text())}
-        if len(increments) != 1:
-            raise PortalUnavailable("O Eproc não apresentou a configuração esperada do upload.")
-        root: str = portals.eproc(p.portal).root
-        url = require_url(
-            urljoin(page.url, p.upload_path),
-            hosts={self.host},
-            path=root + p.upload_path,
-            label="upload de inicial Eproc",
-        )
-        if urlsplit(url).query:
-            raise PortalUnavailable("O Eproc apresentou um endereço inesperado para o upload.")
-        try:
-            response = self.session.post(
-                url,
-                params={
-                    "label": "&nbsp;Escolher arquivo",
-                    "listarCompletos": "nao",
-                    "campo": str(sequence),
-                    "incrementNome": increments.pop(),
-                    "navegador": "Netscape",
-                    "numProcesso": "",
-                    "qqfile": name,
-                },
-                data=pdf,
-                headers={
-                    "Content-Type": "application/octet-stream",
-                    "X-Requested-With": "XMLHttpRequest",
-                    "X-File-Name": quote(name),
-                },
-                allow_redirects=False,
-                impersonate=IMPERSONATE,
-                timeout=TIMEOUT,
-            )
-        except RequestException:
-            raise PortalUnavailable("O upload de PDF no Eproc foi interrompido.") from None
-        log_request("POST", url, response.status_code)
-        saved = self._json(response)
-        filename = saved.get("nome") if isinstance(saved, dict) and saved.get("success") is True else None
-        if not isinstance(filename, str) or not re.fullmatch(r"[^/\\\x00-\x1f]+\.pdf", filename, re.I):
-            raise FilingNeedsHuman("O Eproc não confirmou o armazenamento temporário do PDF.")
-        return filename
+        return upload_pdf(self.session, self.profile.portal, self.profile.upload_path, page, sequence, name, pdf)
 
     @staticmethod
     def _json(response: Response) -> object:
