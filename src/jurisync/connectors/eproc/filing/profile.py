@@ -52,6 +52,13 @@ PROFILES = {
         subject_options=(("01110502", "Responsabilidade Civil do Servidor Público / Indenização ao Erário"),),
         classification=FIRST_INSTANCE,
     ),
+    "tjsc-2g": FilingProfile(
+        portal="tjsc-2g",
+        classification=tuple(field for field in FIRST_INSTANCE if field[0] != "rito"),
+        dependent_classes=True,
+        subject_area="Direito Público (Câmara)",
+        subject_options=(("010306", "Inquérito / Processo / Recurso Administrativo"),),
+    ),
     "tjsc-1g": FilingProfile(
         portal="tjsc-1g",
         classification=FIRST_INSTANCE,

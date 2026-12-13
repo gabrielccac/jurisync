@@ -25,7 +25,7 @@ não contém vínculos de contas, números de processo ou dados das partes.
 | tjrj-eproc-1g | Pendente | Pendente | Autenticação com certificado recusada |
 | tjrj-eproc-2g | Pendente | Pendente | Autenticação com certificado recusada |
 | tjsc-1g | Disponível | Ciclo | Eproc, PR 205. [Inicial validada na Fazenda Pública de Florianópolis](guias/tjsc-1g.md) |
-| tjsc-2g | Leitura | Ciclo | Eproc, evento 52. [Seletores da inicial](guias/tjsc-2g.md) |
+| tjsc-2g | Leitura | Ciclo | Eproc, evento 52. [Inicial de teste](guias/tjsc-2g.md) excluída. Área em branco na reabertura impede conferir sem nova seleção |
 | tjsp-esaj | Pendente | Pendente | Filas de assinatura, distribuição e juntada vazias. Falta validar preparo reversível |
 | trf1-1g | Disponível | Ciclo | JSF, PR 205 |
 | trf1-2g | Disponível | Ciclo | JSF, Manifestação. Uma interrupção com limpeza confirmada antes do ciclo completo |

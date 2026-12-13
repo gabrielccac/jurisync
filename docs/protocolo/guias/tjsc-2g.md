@@ -9,7 +9,7 @@ Família `eproc`. 4 campos (0 preenche e confere, 0 parcial, 4 ainda não).
 
 ## Observações da autuação
 
-- Leitura da primeira etapa. As opções dependem dos filtros do portal. Partes, assuntos, arquivos e gravação ainda precisam de validação.
+- No teste de procedimento comum cível sem processo de origem, o Eproc reabriu a área sem seleção. Foi preciso selecionar Direito Público novamente para conferir o assunto 010306, as partes e os dois PDFs. Exclusão confirmada em nova sessão. Preparo automático bloqueado até comprovar a área sem refazer a seleção.
 
 ## Processo
 
