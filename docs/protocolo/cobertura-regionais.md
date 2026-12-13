@@ -26,7 +26,7 @@ não contém vínculos de contas, números de processo ou dados das partes.
 | tjrj-eproc-2g | Pendente | Pendente | Autenticação com certificado recusada |
 | tjsc-1g | Disponível | Ciclo | Eproc, PR 205. [Inicial validada na Fazenda Pública de Florianópolis](guias/tjsc-1g.md) |
 | tjsc-2g | Leitura | Ciclo | Eproc, evento 52. [Inicial de teste](guias/tjsc-2g.md) excluída. Área em branco na reabertura impede conferir sem nova seleção |
-| tjsp-esaj | Pendente | Pendente | Filas de assinatura, distribuição e juntada vazias. Falta validar preparo reversível |
+| tjsp-esaj | Pendente | Pendente | Consulta de iniciais e intermediárias em cadastramento vazia. A fila não informa se há processos ativos |
 | trf1-1g | Disponível | Ciclo | JSF, PR 205 |
 | trf1-2g | Disponível | Ciclo | JSF, Manifestação. Uma interrupção com limpeza confirmada antes do ciclo completo |
 | trf5-1g | Disponível | Pendente | Acesso redirecionado para cadastro prévio |
@@ -40,9 +40,43 @@ não contém vínculos de contas, números de processo ou dados das partes.
 | trt10-1g | Disponível | Ciclo | KZ, PR 202 |
 | trt10-2g | Disponível | Ciclo | KZ, catálogo próprio |
 | trt20-1g | Disponível | Ciclo | KZ, PR 202 |
-| trt20-2g | Disponível | Pendente | Carteira consultada vazia |
+| trt20-2g | Disponível | Pendente | Somente processos arquivados na consulta |
 | tst | Disponível | Ciclo | KZ, catálogo próprio |
-| stj | Pendente | Pendente | Cliente de consulta bloqueia rotas de peticionamento. Requer fluxo próprio |
+| stj | Pendente | Pendente | Acervo ativo encontrado. O cliente de consulta bloqueia peticionamento e falta confirmar se a CPE permite salvar e excluir uma minuta |
+
+## Revisão local no STJ e no TJSP
+
+O operador pode gerar um ZIP privado com os PDFs numerados e um manifesto
+para conferir destino, tipo, ordem, tamanho, páginas e SHA-256. O comando
+lê os IDs de PDFs já validados no armazenamento do escritório. Ele não acessa
+os portais, não assina e não inclui documentos nos autos. O ZIP segue a
+expiração e a cota do armazenamento de artefatos.
+
+Execute `uv run python -m tools.prepare_packet --tenant escritorio-ficticio`
+com o pedido JSON na entrada padrão. A saída identifica o artefato local
+para recuperação pelo operador no mesmo escritório. Exemplo fictício:
+
+```json
+{
+  "portal": "tjsp-esaj",
+  "competencia_esaj_confirmada": true,
+  "modalidade": "intermediaria",
+  "processo": "0000001-00.2026.8.26.0001",
+  "tipo": "Petição",
+  "documentos": [
+    {"arquivo": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "tipo": "Petição", "principal": true},
+    {"arquivo": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "tipo": "Outros"}
+  ]
+}
+```
+
+No TJSP, confirme se a competência continua no e-SAJ antes de marcar a
+confirmação. Consulte a fila **Em cadastramento** antes de iniciar outra
+petição. Para `stj`, omita a confirmação e use o registro de doze algarismos
+da CPE na intermediária. Para `inicial` em qualquer dos dois, omita
+`processo` e use `Petição Inicial` como tipo do documento principal.
+O operador ainda precisa conferir os tipos, o sigilo e os campos no portal.
+O pacote local não representa aprovação nem comprova disponibilidade de minuta.
 
 ## Controle de execução
 
