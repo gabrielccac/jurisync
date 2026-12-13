@@ -81,6 +81,12 @@ def plan_for(spec: StoredFilingInput, profile: FilingProfile) -> DraftPlan:
         or set(defendant) != {"nome", "tipo_pessoa", "principal"}
     ):
         raise InputError("Informe CPF e nome do autor pessoa física e o nome exato da entidade ré cadastrada.")
+    if profile.portal == "tjsc-1g" and (
+        (subject["codigo"], folded(subject["nome"]))
+        not in {(code, folded(label)) for code, label in profile.subject_options}
+        or folded(body) != "estado de santa catarina"
+    ):
+        raise InputError("No TJSC, use o assunto validado e a entidade Estado de Santa Catarina.")
     docs = []
     types = {folded(label): label for label, _ in profile.document_types}
     ordered = sorted(pedido.documentos, key=lambda doc: not doc.principal)
@@ -95,7 +101,8 @@ def plan_for(spec: StoredFilingInput, profile: FilingProfile) -> DraftPlan:
             or not isinstance(description, str)
             or set(fields) - {"tipo", "sigilo", "descricao"}
             or (kind == "PETIÇÃO INICIAL") != doc.principal
-            or (kind == "OUTROS") != bool(description.strip())
+            or (kind == "OUTROS" and not description.strip())
+            or (kind != "OUTROS" and profile.portal != "tjsc-1g" and bool(description.strip()))
         ):
             raise InputError("Informe tipo e sigilo de cada PDF, a descrição de Outros e a petição inicial principal.")
         docs.append(Document(ref, kind, secrecy, description))

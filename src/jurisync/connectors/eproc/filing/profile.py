@@ -33,19 +33,32 @@ class FilingProfile:
     document_types: tuple[tuple[str, str], ...] = (("PETIÇÃO INICIAL", "1"), ("OUTROS", "11"))
     max_document_bytes: int = 10_000_000
     subject_options: tuple[tuple[str, str], ...] = ()
+    dependent_classes: bool = False
+    contact_column: bool = False
+    subject_area: str = ""
 
+
+FIRST_INSTANCE = (
+    ("jurisdicao", "selLocalidadeJudicial"),
+    ("rito", "selRitoProcesso"),
+    ("competencia", "selIdGrupoCompetencia"),
+    ("classe", "selIdClasseJudicial"),
+    ("sigilo", "selIdSigilo"),
+)
 
 PROFILES = {
     "trf4-1g-pr": FilingProfile(
         portal="trf4-1g-pr",
         subject_options=(("01110502", "Responsabilidade Civil do Servidor Público / Indenização ao Erário"),),
-        classification=(
-            ("jurisdicao", "selLocalidadeJudicial"),
-            ("rito", "selRitoProcesso"),
-            ("competencia", "selIdGrupoCompetencia"),
-            ("classe", "selIdClasseJudicial"),
-            ("sigilo", "selIdSigilo"),
-        ),
+        classification=FIRST_INSTANCE,
+    ),
+    "tjsc-1g": FilingProfile(
+        portal="tjsc-1g",
+        classification=FIRST_INSTANCE,
+        dependent_classes=True,
+        contact_column=True,
+        subject_area="Fazenda Pública - Competência Residual",
+        subject_options=(("010306", "Inquérito / Processo / Recurso Administrativo"),),
     ),
 }
 

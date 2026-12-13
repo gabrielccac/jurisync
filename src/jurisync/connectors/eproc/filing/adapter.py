@@ -132,6 +132,19 @@ class EprocFilingAdapter:
 
     def delete_remote_draft(self, spec: StoredFilingInput, remote_draft_id: str) -> None:
         with _translated():
-            plan_for(spec, self.profile)
+            plan = plan_for(spec, self.profile)
+            deleting_session = None
             with self._session() as transport:
+                if self.profile.portal == "tjsc-1g":
+                    deleting_session = transport.session_identity()
+                    if remote_draft_id not in transport._pending()[1]:
+                        return
+                    transport.verify(remote_draft_id, plan)
                 transport.delete(remote_draft_id)
+            if self.profile.portal == "tjsc-1g":
+                with self._session() as independent:
+                    if (
+                        independent.session_identity() == deleting_session
+                        or remote_draft_id in independent._pending()[1]
+                    ):
+                        raise FilingNeedsHuman("O TJSC não confirmou a exclusão em nova sessão.")

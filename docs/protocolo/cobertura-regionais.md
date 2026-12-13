@@ -4,8 +4,9 @@ Posição de 12/12/2026 para o conjunto de 26 instalações revisadas. Esta tabe
 não contém vínculos de contas, números de processo ou dados das partes.
 
 - **Inicial disponível** significa que há catálogo com escrita validada e
-  adaptador de inicial no código. Não houve novo protocolo ou reteste de
-  escrita de iniciais nesta rodada.
+  adaptador de inicial no código. O TJSC 1G passou por gravação para distribuição futura,
+  releitura das partes e dos dois PDFs por hash em uma segunda sessão, exclusão
+  e confirmação da ausência em uma terceira sessão. Sem assinatura ou distribuição.
 - **Ciclo** significa que o preparo, a releitura e a exclusão da minuta de
   juntada passaram no portal. Os [registros de validação](intermediaria.md)
   detalham as conferências. O envio pelo advogado fica fora do teste.
@@ -23,7 +24,7 @@ não contém vínculos de contas, números de processo ou dados das partes.
 | tjmg-pje-1g | Leitura | Pendente | Seletores encadeados confirmados. Sem processo elegível no Acervo |
 | tjrj-eproc-1g | Pendente | Pendente | Autenticação com certificado recusada |
 | tjrj-eproc-2g | Pendente | Pendente | Autenticação com certificado recusada |
-| tjsc-1g | Leitura | Ciclo | Eproc, PR 205. [Seletores da inicial](guias/tjsc-1g.md) |
+| tjsc-1g | Disponível | Ciclo | Eproc, PR 205. [Inicial validada na Fazenda Pública de Florianópolis](guias/tjsc-1g.md) |
 | tjsc-2g | Leitura | Ciclo | Eproc, evento 52. [Seletores da inicial](guias/tjsc-2g.md) |
 | tjsp-esaj | Pendente | Pendente | Filas de assinatura, distribuição e juntada vazias. Falta validar preparo reversível |
 | trf1-1g | Disponível | Ciclo | JSF, PR 205 |

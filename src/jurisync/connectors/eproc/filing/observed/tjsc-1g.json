@@ -1,10 +1,11 @@
 {
   "portal": "tjsc-1g",
   "family": "eproc",
-  "source": "Seletores de autuação consultados no Eproc em 12/12/2026",
-  "write_status": "não validada",
+  "source": "Ciclo de inicial no TJSC em 12/12/2026",
+  "write_status": "validada",
   "observations": [
-    "Leitura da primeira etapa. As opções dependem dos filtros do portal. Partes, assuntos, arquivos e gravação ainda precisam de validação."
+    "Recorte de Florianópolis, Fazenda Pública, competência residual e Estado de Santa Catarina no polo passivo. O preparo termina em Salvar para distribuição futura.",
+    "Um autor pessoa física já cadastrado, sem inclusão de endereço ou alteração de cadastro. Os PDFs são conferidos por SHA-256 na releitura."
   ],
   "fields": [
     {
@@ -12,199 +13,197 @@
       "scope": "processo",
       "label": "Localidade judicial",
       "kind": "choice",
+      "required": true,
       "options": [
-        "Estadual - Bancária",
-        "Estadual - Execução Fiscal Estadual",
-        "Estadual - Execução Fiscal Municipal",
-        "Estadual - Organizações Criminosas",
-        "Estadual - Saúde Pública contra o Estado de Santa Catarina",
-        "Regional de Falências e Recuperações - Jaraguá do Sul",
-        "Regional de Garantias - Balneário Camboriú",
-        "Regional de Garantias - Blumenau",
-        "Regional de Garantias - Caçador",
-        "Regional de Garantias - Chapecó",
-        "Regional de Garantias - Concórdia",
-        "Regional de Garantias - Criciúma",
-        "Regional de Garantias - Florianópolis",
-        "Regional de Garantias - Itajaí",
-        "Regional de Garantias - Jaraguá do Sul",
-        "Regional de Garantias - Joinville",
-        "Regional de Garantias - Lages",
-        "Regional de Garantias - Mafra",
-        "Regional de Garantias - Rio do Sul",
-        "Regional de Garantias - São José",
-        "Regional de Garantias - São Miguel do Oeste",
-        "Regional de Garantias - Tubarão",
-        "Abelardo Luz",
-        "Anchieta",
-        "Anita Garibaldi",
-        "Araquari",
-        "Araranguá",
-        "Armazém",
-        "Ascurra",
-        "Balneário Camboriú",
-        "Balneário Piçarras",
-        "Barra Velha",
-        "Biguaçu",
-        "Blumenau",
-        "Bom Retiro",
-        "Braço do Norte",
-        "Brusque",
-        "Caçador",
-        "Camboriú",
-        "Campo Belo do Sul",
-        "Campo Erê",
-        "Campos Novos",
-        "Canoinhas",
-        "Capinzal",
-        "Capivari de Baixo",
-        "Catanduvas",
-        "Chapecó",
-        "Concórdia",
-        "Coronel Freitas",
-        "Corregedoria",
-        "Correia Pinto",
-        "Criciúma",
-        "Cunha Porã",
-        "Curitibanos",
-        "Descanso",
-        "Dionísio Cerqueira",
-        "Florianópolis",
-        "Florianópolis (Capital) - Continente",
-        "Florianópolis (Capital) - Eduardo Luz",
-        "Florianópolis (Capital) - Norte da Ilha",
-        "Florianópolis (Turmas Recursais)",
-        "Forquilhinha",
-        "Fraiburgo",
-        "Garopaba",
-        "Garuva",
-        "Gaspar",
-        "Guabiruba",
-        "Guaramirim",
-        "Herval d'Oeste",
-        "Ibirama",
-        "Içara",
-        "Imaruí",
-        "Imbituba",
-        "Indaial",
-        "Ipumirim",
-        "Itá",
-        "Itaiópolis",
-        "Itajaí",
-        "Itapema",
-        "Itapiranga",
-        "Itapoá",
-        "Ituporanga",
-        "Jaguaruna",
-        "Jaraguá do Sul",
-        "Joaçaba",
-        "Joinville",
-        "Lages",
-        "Laguna",
-        "Lauro Müller",
-        "Lebon Régis",
-        "Mafra",
-        "Maravilha",
-        "Meleiro",
-        "Modelo",
-        "Mondaí",
-        "Navegantes",
-        "Orleans",
-        "Otacílio Costa",
-        "Palhoça",
-        "Palmitos",
-        "Papanduva",
-        "Penha",
-        "Pinhalzinho",
-        "Pomerode",
-        "Ponte Serrada",
-        "Porto Belo",
-        "Porto União",
-        "Presidente Getúlio",
-        "Quilombo",
-        "Rio do Campo",
-        "Rio do Oeste",
-        "Rio do Sul",
-        "Rio Negrinho",
-        "Santa Cecília",
-        "Santa Rosa do Sul",
-        "Santo Amaro da Imperatriz",
-        "São Bento do Sul",
-        "São Carlos",
-        "São Domingos",
-        "São Francisco do Sul",
-        "São João Batista",
-        "São Joaquim",
-        "São José",
-        "São José do Cedro",
-        "São Lourenço do Oeste",
-        "São Miguel do Oeste",
-        "Seara",
-        "Sombrio",
-        "Taió",
-        "Tangará",
-        "Tijucas",
-        "Timbó",
-        "Trombudo Central",
-        "Tubarão",
-        "Turvo",
-        "Urubici",
-        "Urussanga",
-        "Videira",
-        "Xanxerê",
-        "Xaxim"
+        "Florianópolis"
       ],
-      "status": "pendente"
+      "status": "parcial",
+      "notes": "Somente a opção validada para o procedimento comum de Florianópolis."
     },
     {
       "id": "processo.rito",
       "scope": "processo",
       "label": "Rito do processo",
       "kind": "choice",
+      "required": true,
+      "depends_on": [
+        "processo.jurisdicao"
+      ],
       "options": [
-        "JUIZADO ESPECIAL",
         "RITO ORDINÁRIO (COMUM)"
       ],
-      "status": "pendente"
+      "status": "parcial",
+      "notes": "Somente a opção validada para o procedimento comum de Florianópolis."
     },
     {
       "id": "processo.competencia",
       "scope": "processo",
       "label": "Área",
       "kind": "choice",
-      "options": [
-        "Cível",
-        "Criminal",
-        "Execução Fiscal",
-        "Execução Penal",
-        "Família",
-        "Fazenda Pública",
-        "Infância e Juventude",
-        "Plantão Rio Grande do Sul",
-        "Previdenciária"
+      "depends_on": [
+        "processo.jurisdicao",
+        "processo.rito"
       ],
-      "status": "pendente"
+      "options": [
+        "Fazenda Pública"
+      ],
+      "status": "parcial",
+      "required": true,
+      "notes": "Somente a opção validada para o procedimento comum de Florianópolis."
     },
     {
       "id": "processo.classe",
       "scope": "processo",
       "label": "Classe processual",
       "kind": "choice",
-      "options": [],
-      "options_from": "a etapa Informações do processo no Eproc",
-      "status": "pendente",
-      "notes": "A lista inicial não trouxe classes. Confira as opções após selecionar os filtros na tela."
+      "required": true,
+      "depends_on": [
+        "processo.jurisdicao",
+        "processo.rito",
+        "processo.competencia"
+      ],
+      "options": [
+        "PROCEDIMENTO COMUM CÍVEL"
+      ],
+      "status": "parcial",
+      "notes": "Somente a opção validada para o procedimento comum de Florianópolis."
     },
     {
       "id": "processo.sigilo",
       "scope": "processo",
       "label": "Nível de sigilo do processo",
       "kind": "choice",
+      "required": true,
       "options": [
-        "Sem Sigilo (Nível 0)",
-        "Segredo de Justiça (Nível 1)"
+        "Sem Sigilo (Nível 0)"
       ],
-      "status": "pendente"
+      "status": "parcial",
+      "notes": "Somente a opção validada para o procedimento comum de Florianópolis."
+    },
+    {
+      "id": "processo.valor_causa",
+      "scope": "processo",
+      "label": "Valor da causa",
+      "kind": "money",
+      "status": "preenche",
+      "required": true
+    },
+    {
+      "id": "processo.assuntos",
+      "scope": "processo",
+      "label": "Assunto principal",
+      "kind": "lookup",
+      "required": true,
+      "depends_on": [
+        "processo.jurisdicao",
+        "processo.rito",
+        "processo.competencia",
+        "processo.classe"
+      ],
+      "status": "parcial",
+      "notes": "Informe codigo, nome e busca para 010306. A seleção exige a opção Fazenda Pública - Competência Residual.",
+      "repeated": true
+    },
+    {
+      "scope": "parte",
+      "id": "parte.polo",
+      "label": "Polo da parte",
+      "kind": "choice",
+      "options": [
+        "ativo",
+        "passivo"
+      ],
+      "required": true,
+      "notes": "O formulário abre a etapa de autores primeiro. O avanço para réus depende do preenchimento do polo ativo.",
+      "status": "preenche"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.tipo_pessoa",
+      "label": "Tipo de pessoa",
+      "kind": "choice",
+      "options": [
+        "Pessoa Física",
+        "Entidade"
+      ],
+      "required": true,
+      "notes": "Pessoa Física no polo ativo e Entidade no polo passivo. O Eproc deve localizar os cadastros existentes.",
+      "status": "parcial"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.nome",
+      "label": "Nome registrado no Eproc",
+      "kind": "lookup",
+      "notes": "Nome exato do autor encontrado por CPF e da entidade ré escolhida da lista do portal.",
+      "status": "preenche",
+      "required": true
+    },
+    {
+      "scope": "parte.pessoa_fisica",
+      "id": "parte.cpf",
+      "label": "CPF",
+      "kind": "cpf",
+      "depends_on": [
+        "parte.tipo_pessoa"
+      ],
+      "status": "preenche",
+      "notes": "Identifica o autor pessoa física já cadastrado no Eproc."
+    },
+    {
+      "scope": "parte",
+      "id": "parte.principal",
+      "label": "Parte principal",
+      "kind": "boolean",
+      "status": "parcial",
+      "required": true,
+      "notes": "Informe true para as duas partes."
+    },
+    {
+      "id": "documento.arquivo",
+      "scope": "documento",
+      "label": "PDF",
+      "kind": "file",
+      "required": true,
+      "status": "preenche"
+    },
+    {
+      "id": "documento.tipo",
+      "scope": "documento",
+      "label": "Tipo de documento",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "PETIÇÃO INICIAL",
+        "OUTROS"
+      ],
+      "status": "parcial",
+      "notes": "Marque principal=true apenas na PETIÇÃO INICIAL."
+    },
+    {
+      "id": "documento.sigilo",
+      "scope": "documento",
+      "label": "Nível de sigilo do PDF",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "Sem Sigilo (Nível 0)"
+      ],
+      "status": "preenche"
+    },
+    {
+      "id": "documento.descricao",
+      "scope": "documento",
+      "label": "Observação do PDF",
+      "kind": "text",
+      "depends_on": [
+        "documento.tipo"
+      ],
+      "status": "parcial",
+      "notes": "Obrigatória para OUTROS."
     }
+  ],
+  "subject_help": [
+    "Use 010306, Inquérito / Processo / Recurso Administrativo. A competência precisa estar disponível no portal."
   ]
 }
