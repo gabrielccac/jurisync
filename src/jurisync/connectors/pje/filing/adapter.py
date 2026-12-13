@@ -358,6 +358,8 @@ class PjeFilingAdapter:
         recorded); ``parts`` limits them further (``author``, ``attorneys``, ``bodies``, ``main``, ``supporting``)
         and ``record=False`` records nothing, for a single local stage.
         """
+        if self.profile.portal == "tjmg-pje-1g":
+            plan.check_tjmg()
         recorded = context.completed("create_draft")
         checkpoint = context.checkpoint if isinstance(context, CheckpointContext) else {}
         fingerprint = plan.fingerprint("create_draft")

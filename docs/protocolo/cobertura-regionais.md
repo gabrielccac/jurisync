@@ -21,7 +21,7 @@ não contém vínculos de contas, números de processo ou dados das partes.
 | tjba-2g | Disponível | Ciclo | JSF, Petição |
 | tjdft-1g | Disponível | Pendente | Sem processo elegível no Acervo consultado |
 | tjdft-2g | Disponível | Pendente | Sem processo elegível no Acervo consultado |
-| tjmg-pje-1g | Leitura | Pendente | Seletores encadeados confirmados. Sem processo elegível no Acervo |
+| tjmg-pje-1g | Disponível | Pendente | [Procedimento comum cível em Belo Horizonte](guias/tjmg-pje-1g.md), dois PDFs conferidos por hash e exclusão confirmada em outra sessão. Sem processo elegível no Acervo |
 | tjrj-eproc-1g | Pendente | Pendente | Autenticação com certificado recusada |
 | tjrj-eproc-2g | Pendente | Pendente | Autenticação com certificado recusada |
 | tjsc-1g | Disponível | Ciclo | Eproc, PR 205. [Inicial validada na Fazenda Pública de Florianópolis](guias/tjsc-1g.md) |

@@ -105,6 +105,12 @@ class DocumentsStep:
     def match(self, draft: DraftRef, manifest: DocumentManifest, listing: Listing | None = None) -> DocumentMatch:
         listing = self.listing(draft) if listing is None else listing
         match = manifest.match(listing)
+        if self.t.portal.key == "tjmg-pje-1g":
+            # Both types can differ only in case. Require the exact grid labels and
+            # the same per-file digest observed in Informativo before advancing.
+            if set(match.of("verified")) != set(match.proven):
+                return replace(match, complete=False)
+            return match
         if not match.of("wrong_type") and not (manifest.main.editor and match.rows.get(1) is not None):
             return match
         html = self.panel(draft, mode="HTML" if manifest.main.editor else "PDF")
@@ -196,6 +202,8 @@ class DocumentsStep:
             if not missing:
                 return match
             item = missing[0]
+            if self.t.portal.key == "tjmg-pje-1g" and item.role == "main" and attempts.get(item.index):
+                raise DocumentsNeedReview(match)
             if attempts.get(item.index, 0) >= MAX_ROUNDS:
                 raise RuntimeError("PJe did not retain every document on the draft")
             attempts[item.index] = attempts.get(item.index, 0) + 1
@@ -314,7 +322,9 @@ class DocumentsStep:
             html,
         )
         save = re.search(r"gravarDocumentoPdf=function\(\).*?similarityGroupingId':'(j_id\d+)'", html, re.S)
-        if not completion or not save:
+        # TJMG persists the PDF on the upload completion event. Only its grid can confirm the save.
+        automatic = t.portal.key == "tjmg-pje-1g" and "gravarDocumentoPdf" not in html
+        if not completion or (not save and not automatic):
             raise RuntimeError("PJe did not render the main-document completion actions")
         fields = self._main_fields(html, soup, item, mode="PDF")
         type_name = str(jsf.select_field(soup, self.TYPE_CONTROL)["name"])
@@ -370,6 +380,11 @@ class DocumentsStep:
         t.multipart(upload_url, multipart, f"{UPLOAD_CONTROL}:file", item.upload_name, item.content, resource=False)
         t.post(t.update_url, progress(), read=False)
         completed = t.ajax(t.update_url, fields, "_viewRoot", {completion.group(1): completion.group(1)}, read=False)
+        if automatic:
+            if refused(completed):
+                raise DocumentsNeedReview(None)
+            return
+        assert save is not None
         oncomplete = BeautifulSoup(completed, "html.parser").find(id="org.ajax4jsf.oncomplete")
         if oncomplete is None or "gravarDocumentoPdf();" not in oncomplete.get_text():
             raise RuntimeError("PJe did not confirm completion of the main PDF upload")

@@ -646,3 +646,46 @@ def test_runner_prepares_from_a_versioned_request(server, artifacts, store, run_
     assert status.state == "ready" and server.created == 1
     assert status.next_action.action == "manual_protocol_in_portal"
     assert runner.shutdown()
+
+
+@pytest.mark.parametrize("persist", [True, False])
+def test_tjmg_auto_save_needs_grid_confirmation_and_never_repeats_main(server, artifacts, monkeypatch, persist):
+    import hashlib
+    from unittest.mock import Mock
+
+    from jurisync.connectors.pje.filing.documents import DocumentsNeedReview, DocumentsStep
+    from jurisync.connectors.pje.filing.manifest import ListedDocument, Listing
+
+    adapter = adapter_for(server, artifacts)
+    manifest = adapter.manifest(adapter.plan(make_spec(artifacts)))
+    item = manifest.main
+    session = server.session()
+    session.draft_id = server.new_draft().id
+    html = session._upload_html().split("gravarDocumentoPdf=function")[0]
+    t = Mock()
+    t.portal.key = "tjmg-pje-1g"
+    t.update_url = "https://example.invalid/"
+    t.ajax.return_value = "<div></div>"
+    step = DocumentsStep(t)
+    monkeypatch.setattr(step, "panel", lambda draft: html)
+    listed = ListedDocument(
+        item.upload_name,
+        item.doc_type,
+        item.description,
+        digest=hashlib.sha1(item.content, usedforsecurity=False).hexdigest(),
+    )
+    for digest in ("", "0" * 40):
+        assert not step.match(Mock(), manifest, Listing((replace(listed, digest=digest),), True)).complete
+    listings = iter([Listing((), True), Listing((listed,) if persist else (), True)])
+    monkeypatch.setattr(step, "listing", lambda *args, **kw: next(listings))
+
+    def upload():
+        return step.ensure(Mock(), manifest, on_round=lambda *_: None, sleep=lambda _: None, roles=frozenset({"main"}))
+
+    if persist:
+        assert upload().states[1] == "verified"
+    else:
+        with pytest.raises(DocumentsNeedReview):
+            upload()
+    t.multipart.assert_called_once()
+    assert t.ajax.call_count == 2

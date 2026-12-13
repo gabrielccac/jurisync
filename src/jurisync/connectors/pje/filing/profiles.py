@@ -217,9 +217,20 @@ TRF3_1G = PjeFilingProfile(
     classification_combos=READ_CLASSIFICATION["trf3-1g"],
 )
 
+TJMG_1G = PjeFilingProfile(
+    portal="tjmg-pje-1g",
+    max_document_bytes=10_000_000,
+    page_capacity=20,
+    supporting_description_mode="filename_stem",
+    classification_combos=READ_CLASSIFICATION["tjmg-pje-1g"],
+    allow_delete_confirmation_by_second_search=True,
+    reuse_draft_view=True,
+    additional_passive_roles=frozenset({"réu/ré"}),
+)
+
 # Access still requires the catalog's evidence of live writing.
 PROFILES: dict[str, PjeFilingProfile] = {
-    p.portal: p for p in (TRF5_1G, TRF5_TRU, TJDFT_1G, TJDFT_2G, TRF1_1G, TJBA_1G, TJBA_2G, TRF1_2G, TRF3_1G)
+    p.portal: p for p in (TRF5_1G, TRF5_TRU, TJDFT_1G, TJDFT_2G, TRF1_1G, TJBA_1G, TJBA_2G, TRF1_2G, TRF3_1G, TJMG_1G)
 }
 
 NO_PROFILE = "O preparo de rascunhos ainda não atende este portal do PJe; nada foi enviado."

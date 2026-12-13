@@ -92,7 +92,18 @@ def test_profile_registry_contains_the_portals_validated_live():
     assert (
         supported_portals()
         == frozenset(
-            {"tjba-1g", "tjba-2g", "tjdft-1g", "tjdft-2g", "trf1-1g", "trf1-2g", "trf3-1g", "trf5-1g", "trf5-tru"}
+            {
+                "tjba-1g",
+                "tjba-2g",
+                "tjdft-1g",
+                "tjdft-2g",
+                "tjmg-pje-1g",
+                "trf1-1g",
+                "trf1-2g",
+                "trf3-1g",
+                "trf5-1g",
+                "trf5-tru",
+            }
         )
         == run.WRITE_PORTALS
     )
@@ -1302,12 +1313,11 @@ def test_the_reread_of_one_control_for_two_attributes_is_inconclusive():
     assert remote_classification(AREA_ONLY_HTML, same) is None
 
 
-def test_tjmg_has_read_only_classification_without_creation():
+def test_tjmg_uses_its_verified_classification():
     transport = PjeTransport(portals.pje("tjmg-pje-1g"), None)
     with transport.reading():
         assert ClassificationStep(transport).combos == TRF5_COMBOS
-    with pytest.raises(NotSupported):
-        ClassificationStep(transport)
+    assert ClassificationStep(transport).combos == TRF5_COMBOS
 
 
 def test_the_fill_refuses_one_control_for_two_attributes():
