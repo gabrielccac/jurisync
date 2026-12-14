@@ -1,0 +1,209 @@
+{
+  "portal": "tjsc-1g",
+  "family": "eproc",
+  "source": "Ciclo de inicial no TJSC em 12/12/2026",
+  "write_status": "validada",
+  "observations": [
+    "Recorte de Florianópolis, Fazenda Pública, competência residual e Estado de Santa Catarina no polo passivo. O preparo termina em Salvar para distribuição futura.",
+    "Um autor pessoa física já cadastrado, sem inclusão de endereço ou alteração de cadastro. Os PDFs são conferidos por SHA-256 na releitura."
+  ],
+  "fields": [
+    {
+      "id": "processo.jurisdicao",
+      "scope": "processo",
+      "label": "Localidade judicial",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "Florianópolis"
+      ],
+      "status": "parcial",
+      "notes": "Somente a opção validada para o procedimento comum de Florianópolis."
+    },
+    {
+      "id": "processo.rito",
+      "scope": "processo",
+      "label": "Rito do processo",
+      "kind": "choice",
+      "required": true,
+      "depends_on": [
+        "processo.jurisdicao"
+      ],
+      "options": [
+        "RITO ORDINÁRIO (COMUM)"
+      ],
+      "status": "parcial",
+      "notes": "Somente a opção validada para o procedimento comum de Florianópolis."
+    },
+    {
+      "id": "processo.competencia",
+      "scope": "processo",
+      "label": "Área",
+      "kind": "choice",
+      "depends_on": [
+        "processo.jurisdicao",
+        "processo.rito"
+      ],
+      "options": [
+        "Fazenda Pública"
+      ],
+      "status": "parcial",
+      "required": true,
+      "notes": "Somente a opção validada para o procedimento comum de Florianópolis."
+    },
+    {
+      "id": "processo.classe",
+      "scope": "processo",
+      "label": "Classe processual",
+      "kind": "choice",
+      "required": true,
+      "depends_on": [
+        "processo.jurisdicao",
+        "processo.rito",
+        "processo.competencia"
+      ],
+      "options": [
+        "PROCEDIMENTO COMUM CÍVEL"
+      ],
+      "status": "parcial",
+      "notes": "Somente a opção validada para o procedimento comum de Florianópolis."
+    },
+    {
+      "id": "processo.sigilo",
+      "scope": "processo",
+      "label": "Nível de sigilo do processo",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "Sem Sigilo (Nível 0)"
+      ],
+      "status": "parcial",
+      "notes": "Somente a opção validada para o procedimento comum de Florianópolis."
+    },
+    {
+      "id": "processo.valor_causa",
+      "scope": "processo",
+      "label": "Valor da causa",
+      "kind": "money",
+      "status": "preenche",
+      "required": true
+    },
+    {
+      "id": "processo.assuntos",
+      "scope": "processo",
+      "label": "Assunto principal",
+      "kind": "lookup",
+      "required": true,
+      "depends_on": [
+        "processo.jurisdicao",
+        "processo.rito",
+        "processo.competencia",
+        "processo.classe"
+      ],
+      "status": "parcial",
+      "notes": "Informe codigo, nome e busca para 010306. A seleção exige a opção Fazenda Pública - Competência Residual.",
+      "repeated": true
+    },
+    {
+      "scope": "parte",
+      "id": "parte.polo",
+      "label": "Polo da parte",
+      "kind": "choice",
+      "options": [
+        "ativo",
+        "passivo"
+      ],
+      "required": true,
+      "notes": "O formulário abre a etapa de autores primeiro. O avanço para réus depende do preenchimento do polo ativo.",
+      "status": "preenche"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.tipo_pessoa",
+      "label": "Tipo de pessoa",
+      "kind": "choice",
+      "options": [
+        "Pessoa Física",
+        "Entidade"
+      ],
+      "required": true,
+      "notes": "Pessoa Física no polo ativo e Entidade no polo passivo. O Eproc deve localizar os cadastros existentes.",
+      "status": "parcial"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.nome",
+      "label": "Nome registrado no Eproc",
+      "kind": "lookup",
+      "notes": "Nome exato do autor encontrado por CPF e da entidade ré escolhida da lista do portal.",
+      "status": "preenche",
+      "required": true
+    },
+    {
+      "scope": "parte.pessoa_fisica",
+      "id": "parte.cpf",
+      "label": "CPF",
+      "kind": "cpf",
+      "depends_on": [
+        "parte.tipo_pessoa"
+      ],
+      "status": "preenche",
+      "notes": "Identifica o autor pessoa física já cadastrado no Eproc."
+    },
+    {
+      "scope": "parte",
+      "id": "parte.principal",
+      "label": "Parte principal",
+      "kind": "boolean",
+      "status": "parcial",
+      "required": true,
+      "notes": "Informe true para as duas partes."
+    },
+    {
+      "id": "documento.arquivo",
+      "scope": "documento",
+      "label": "PDF",
+      "kind": "file",
+      "required": true,
+      "status": "preenche"
+    },
+    {
+      "id": "documento.tipo",
+      "scope": "documento",
+      "label": "Tipo de documento",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "PETIÇÃO INICIAL",
+        "OUTROS"
+      ],
+      "status": "parcial",
+      "notes": "Marque principal=true apenas na PETIÇÃO INICIAL."
+    },
+    {
+      "id": "documento.sigilo",
+      "scope": "documento",
+      "label": "Nível de sigilo do PDF",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "Sem Sigilo (Nível 0)"
+      ],
+      "status": "preenche"
+    },
+    {
+      "id": "documento.descricao",
+      "scope": "documento",
+      "label": "Observação do PDF",
+      "kind": "text",
+      "depends_on": [
+        "documento.tipo"
+      ],
+      "status": "parcial",
+      "notes": "Obrigatória para OUTROS."
+    }
+  ],
+  "subject_help": [
+    "Use 010306, Inquérito / Processo / Recurso Administrativo. A competência precisa estar disponível no portal."
+  ]
+}

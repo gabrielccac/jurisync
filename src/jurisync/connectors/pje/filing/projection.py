@@ -409,9 +409,12 @@ def plan_from_request(
         raise InputError("processo.processo_referencia: informe o CNJ do processo de origem do incidente.")
     author, people, bodies, attorneys = _parties(catalog, request.partes, classification.judicial_class)
     documents = _documents(request, profile, base, resolve or (lambda path: None))
-    return DraftPlan(
+    plan = DraftPlan(
         portal, classification, subjects, author, attorneys, bodies, characteristics, documents, tenant, people=people
     )
+    if portal == "tjmg-pje-1g":
+        plan.check_tjmg()
+    return plan
 
 
 def entry_identity(kind: str, entry: dict[str, Any], cpf: Any, cnpj: Any) -> str:

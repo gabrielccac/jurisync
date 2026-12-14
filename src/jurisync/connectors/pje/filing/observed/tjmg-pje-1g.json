@@ -1,0 +1,158 @@
+{
+  "portal": "tjmg-pje-1g",
+  "source": "Recorte do teste autenticado em Belo Horizonte em 12/12/2026. Listas parciais.",
+  "estado_da_escrita": "validada",
+  "somente_evidenciados": true,
+  "observacoes": [
+    "O exemplo de estrutura acima mostra o autor. Informe também a parte passiva com papel RÉU/RÉ, tipo_pessoa Jurídica, orgao_publico true, orgao_publico_nome, nome e cnpj. O AUTOR exige CPF e endereço já cadastrado com CEP e número que identifiquem uma única linha.",
+    "Procedimento comum cível (7) em Belo Horizonte. PDF principal Petição Inicial e anexos Documento de Comprovação. O portal salva o principal ao concluir o upload. A releitura e a exclusão foram verificadas em sessões independentes."
+  ],
+  "exemplo_classificacao": ["DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO", "Belo Horizonte"],
+  "controls": [
+    {
+      "screen": "tab:form",
+      "control": "areaDireitoCombo",
+      "kind": "select",
+      "options": [
+        "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO"
+      ]
+    },
+    {
+      "screen": "tab:form",
+      "control": "jurisdicaoCombo",
+      "kind": "select",
+      "options": [
+        "Belo Horizonte"
+      ]
+    },
+    {
+      "screen": "tab:form",
+      "control": "classeJudicialCombo",
+      "kind": "select",
+      "options": [
+        "[CÍVEL] PROCEDIMENTO COMUM CÍVEL (7)"
+      ]
+    },
+    {
+      "screen": "tab:assunto",
+      "control": "assuntoCompleto",
+      "kind": "text"
+    },
+    {
+      "screen": "tab:processoPrioridadeProcesso",
+      "control": "valorCausa",
+      "kind": "text"
+    },
+    {
+      "screen": "tab:processoPrioridadeProcesso",
+      "control": "justicaGratuitaSelectOneRadio",
+      "kind": "radio"
+    },
+    {
+      "screen": "tab:processoPrioridadeProcesso",
+      "control": "tutelaLiminarSelectOneRadio",
+      "kind": "radio"
+    },
+    {
+      "screen": "parte:ativo:open",
+      "control": "j_id",
+      "kind": "select",
+      "options": [
+        "AUTOR"
+      ]
+    },
+    {
+      "screen": "parte:passivo:open",
+      "control": "j_id",
+      "kind": "select",
+      "options": [
+        "RÉU/RÉ"
+      ]
+    },
+    {
+      "screen": "parte:ativo:tipoF",
+      "control": "preCadastroPessoaFisica_nrCPF",
+      "kind": "text"
+    },
+    {
+      "screen": "parte:ativo:tipoF",
+      "control": "tipoPessoa",
+      "kind": "radio",
+      "options": [
+        "Física",
+        "Jurídica"
+      ]
+    },
+    {
+      "screen": "parte:passivo:tipoJ",
+      "control": "preCadastroPessoaFisica_nrCPJ",
+      "kind": "text"
+    },
+    {
+      "screen": "parte:passivo:tipoJ",
+      "control": "preCadastroPessoaFisica_nomePJ",
+      "kind": "text"
+    },
+    {
+      "screen": "parte:passivo:tipoJ",
+      "control": "isOrgaoPublico1SelectOneRadio",
+      "kind": "radio"
+    },
+    {
+      "screen": "parte:ativo:enderecoUsuario",
+      "control": "cadastroPartePessoaEnderecoCEP",
+      "kind": "text"
+    },
+    {
+      "screen": "parte:ativo:enderecoUsuario",
+      "control": "cadastroPartePessoaEndereconumeroEndereco",
+      "kind": "text"
+    },
+    {
+      "screen": "tab:novoAnexo",
+      "control": "file",
+      "kind": "file"
+    },
+    {
+      "screen": "tab:novoAnexo",
+      "control": "ipDesc",
+      "kind": "text"
+    },
+    {
+      "screen": "tab:novoAnexo",
+      "control": "ipNro",
+      "kind": "text"
+    },
+    {
+      "screen": "tab:novoAnexo",
+      "control": "cbTD",
+      "kind": "select",
+      "options": [
+        "Petição Inicial",
+        "PETIÇÃO INICIAL",
+        "Documento de Comprovação",
+        "Outros documentos"
+      ]
+    }
+  ],
+  "opcoes": {
+    "capturadas_em": "2026-12-12",
+    "jurisdicoes_por_materia": {
+      "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO": {
+        "Belo Horizonte": 0
+      }
+    },
+    "listas_de_classes": [
+      [
+        "[CÍVEL] PROCEDIMENTO COMUM CÍVEL (7)"
+      ]
+    ],
+    "tipos_de_documento": [
+      "Petição Inicial",
+      "PETIÇÃO INICIAL",
+      "Documento de Comprovação",
+      "Outros documentos"
+    ],
+    "prioridades": []
+  }
+}

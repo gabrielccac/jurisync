@@ -92,7 +92,18 @@ def test_profile_registry_contains_the_portals_validated_live():
     assert (
         supported_portals()
         == frozenset(
-            {"tjba-1g", "tjba-2g", "tjdft-1g", "tjdft-2g", "trf1-1g", "trf1-2g", "trf3-1g", "trf5-1g", "trf5-tru"}
+            {
+                "tjba-1g",
+                "tjba-2g",
+                "tjdft-1g",
+                "tjdft-2g",
+                "tjmg-pje-1g",
+                "trf1-1g",
+                "trf1-2g",
+                "trf3-1g",
+                "trf5-1g",
+                "trf5-tru",
+            }
         )
         == run.WRITE_PORTALS
     )
@@ -1300,6 +1311,16 @@ def test_the_reread_of_one_control_for_two_attributes_is_inconclusive():
     assert remote_classification(AREA_ONLY_HTML, two_on_one) is None  # never the area's value as the class
     same = (("area", "areaDireitoCombo"), ("jurisdiction", "jurisdicaoCombo"), ("judicial_class", "areaDireitoCombo"))
     assert remote_classification(AREA_ONLY_HTML, same) is None
+
+
+def test_tjmg_uses_its_verified_classification():
+    from jurisync.connectors.pje.filing.plan import normalized_role
+
+    assert normalized_role("RÉU/RÉ") in profile_for("tjmg-pje-1g").additional_passive_roles
+    transport = PjeTransport(portals.pje("tjmg-pje-1g"), None)
+    with transport.reading():
+        assert ClassificationStep(transport).combos == TRF5_COMBOS
+    assert ClassificationStep(transport).combos == TRF5_COMBOS
 
 
 def test_the_fill_refuses_one_control_for_two_attributes():

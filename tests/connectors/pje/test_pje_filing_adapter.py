@@ -340,6 +340,32 @@ def test_an_address_with_the_right_cep_and_another_number_is_not_reused(server, 
     assert step.address_selected(ref, author) is True
 
 
+@pytest.mark.parametrize("numbers", [[], ["99"], ["10", "10"], ["10"]])
+def test_tjmg_only_selects_one_existing_address(artifacts, numbers):
+    from jurisync.connectors.pje.filing.author import AuthorStep
+    from jurisync.connectors.pje.filing.parties import PartiesStep
+    from jurisync.connectors.pje.filing.plan import Address, Author
+
+    portal = replace(TRF5, key="tjmg-pje-1g")
+    server = make_server(portal)
+    draft = server.new_draft()
+    addresses = [{"cep": "50000-000", "numero": number} for number in numbers]
+    server.people[AUTHOR_CPF].addresses.extend(addresses)
+    author = Author(AUTHOR, AUTHOR_CPF, Address("50000-000", "10"))
+    with adapter_for(server, artifacts, portal).transport() as transport:
+        transport.bind(draft.id)
+        ref = transport.draft_ref(draft_link(transport, draft), draft.id, issued=True)
+        step = AuthorStep(transport, PartiesStep(transport))
+        if numbers == ["10"]:
+            assert step.ensure(ref, author)["added"]
+            assert step.address_selected(ref, author)
+        else:
+            with pytest.raises(RuntimeError, match="one registered address"):
+                step.ensure(ref, author)
+            assert not draft.active
+        assert server.people[AUTHOR_CPF].addresses == addresses
+
+
 def test_a_priority_shown_only_in_the_selector_is_still_added(server, artifacts):
     from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
     from jurisync.connectors.pje.filing.plan import Characteristics
@@ -646,3 +672,46 @@ def test_runner_prepares_from_a_versioned_request(server, artifacts, store, run_
     assert status.state == "ready" and server.created == 1
     assert status.next_action.action == "manual_protocol_in_portal"
     assert runner.shutdown()
+
+
+@pytest.mark.parametrize("persist", [True, False])
+def test_tjmg_auto_save_needs_grid_confirmation_and_never_repeats_main(server, artifacts, monkeypatch, persist):
+    import hashlib
+    from unittest.mock import Mock
+
+    from jurisync.connectors.pje.filing.documents import DocumentsNeedReview, DocumentsStep
+    from jurisync.connectors.pje.filing.manifest import ListedDocument, Listing
+
+    adapter = adapter_for(server, artifacts)
+    manifest = adapter.manifest(adapter.plan(make_spec(artifacts)))
+    item = manifest.main
+    session = server.session()
+    session.draft_id = server.new_draft().id
+    html = session._upload_html().split("gravarDocumentoPdf=function")[0]
+    t = Mock()
+    t.portal.key = "tjmg-pje-1g"
+    t.update_url = "https://example.invalid/"
+    t.ajax.return_value = "<div></div>"
+    step = DocumentsStep(t)
+    monkeypatch.setattr(step, "panel", lambda draft: html)
+    listed = ListedDocument(
+        item.upload_name,
+        item.doc_type,
+        item.description,
+        digest=hashlib.sha1(item.content, usedforsecurity=False).hexdigest(),
+    )
+    for digest in ("", "0" * 40):
+        assert not step.match(Mock(), manifest, Listing((replace(listed, digest=digest),), True)).complete
+    listings = iter([Listing((), True), Listing((listed,) if persist else (), True)])
+    monkeypatch.setattr(step, "listing", lambda *args, **kw: next(listings))
+
+    def upload():
+        return step.ensure(Mock(), manifest, on_round=lambda *_: None, sleep=lambda _: None, roles=frozenset({"main"}))
+
+    if persist:
+        assert upload().states[1] == "verified"
+    else:
+        with pytest.raises(DocumentsNeedReview):
+            upload()
+    t.multipart.assert_called_once()
+    assert t.ajax.call_count == 2

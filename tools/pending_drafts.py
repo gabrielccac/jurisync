@@ -19,7 +19,7 @@ from bs4 import BeautifulSoup
 from jurisync import portals
 from jurisync.connectors.eproc import client as eproc_client
 from jurisync.connectors.eproc.filing import catalog as eproc_catalog
-from jurisync.connectors.eproc.filing.client import _PARTY_COLUMNS, DraftSession, Page, Pending, _persisted_party
+from jurisync.connectors.eproc.filing.client import DraftSession, Page, Pending, _persisted_party, party_columns
 from jurisync.connectors.eproc.filing.profile import profile_for as eproc_profile
 from jurisync.connectors.eproc.server import sessions as eproc_sessions
 from jurisync.connectors.pje import jsf
@@ -683,12 +683,12 @@ def eproc_parties(sample: Sample, page: Page | None, session: DraftSession, pole
         records = _persisted_party(page, form).split("±") if page is not None and form is not None else []
     except FilingNeedsHuman:
         records = []
-    if not records or len(records) % len(_PARTY_COLUMNS):
+    if not records or len(records) % len(party_columns(session.profile)):
         sample.add(f"{pole}.partes", None)
         return
-    sample.add(f"{pole}.partes", len(records) // len(_PARTY_COLUMNS))
-    for start in range(0, len(records), len(_PARTY_COLUMNS)):
-        row = records[start : start + len(_PARTY_COLUMNS)]
+    sample.add(f"{pole}.partes", len(records) // len(party_columns(session.profile)))
+    for start in range(0, len(records), len(party_columns(session.profile))):
+        row = records[start : start + len(party_columns(session.profile))]
         kind = {"PF": "pessoa física", "PJ": "pessoa jurídica", "ENT": "ente/autoridade"}.get(row[1], UNKNOWN)
         role = categories.label(f"parte.papel_polo_{pole}", row[6], PARTY_ROLES)
         sample.add(f"{pole}.tipo e papel", f"{kind} · {role}")

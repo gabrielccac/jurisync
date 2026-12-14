@@ -86,7 +86,11 @@ def test_capture_covers_all_observed_matters_and_their_jurisdictions(portal):
         if portal not in {"tjba-1g", "tjdft-1g", "tjdft-2g", "trf3-1g", "trf5-tru"}:
             assert None not in choices.values()
     if model.write_problem() is None:
-        assert snapshot["tipos_de_documento"] and snapshot["prioridades"]
+        assert snapshot["tipos_de_documento"]
+        if portal == "tjmg-pje-1g":
+            assert model.field("processo.prioridades") is None
+        else:
+            assert snapshot["prioridades"]
 
 
 def test_trf5_tru_capture_preserves_the_distinct_jurisdictions_and_main_document_labels():

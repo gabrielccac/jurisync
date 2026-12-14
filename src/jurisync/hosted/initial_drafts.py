@@ -214,11 +214,21 @@ class InitialDrafts:
             raise NotConfigured("O escritório não tem login configurado no servidor para este portal.")
         return catalog
 
+    def open_juntada(self, portal: str) -> AbstractContextManager[Any]:
+        return self._opened(portal, juntada=True)
+
     @contextmanager
-    def _opened(self, portal: str) -> Iterator[Any]:
+    def _opened(self, portal: str, *, juntada: bool = False) -> Iterator[Any]:
         office, subject = self.identity()
         with self.offices.scope(office):
-            catalog = self._authorized(office, subject, portal)
+            if juntada:
+                if not self._grant(office, subject, portal):
+                    raise NotEnabled("Usuário sem permissão de Protocolo para este escritório e portal.")
+                if portal not in self.configured_portals():
+                    raise NotConfigured("O escritório não tem login configurado no servidor para este portal.")
+                eproc = portal in portals.keys("eproc")
+            else:
+                eproc = self._authorized(office, subject, portal).family == "eproc"
 
             def check(key: str) -> None:
                 current, user = self.identity()
@@ -227,7 +237,7 @@ class InitialDrafts:
                 if credentials.current_signature() != credentials.signature():
                     raise NotConfigured("As credenciais do escritório mudaram. Consulte o status antes de retomar.")
 
-            if catalog.family == "eproc":
+            if eproc:
 
                 def open_eproc(key: str) -> Any:
                     check(key)

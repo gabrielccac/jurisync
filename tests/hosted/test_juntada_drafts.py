@@ -18,6 +18,8 @@ from jurisync.core.filing.juntada import JuntadaCatalog, JuntadaDocumentType
 from jurisync.core.filing.models import ArtifactRef, JuntadaRequest, JuntadaRequestSnapshot
 from jurisync.hosted import access, protocolo
 from jurisync.hosted.app import build_app
+from jurisync.hosted.initial_drafts import catalogues
+from jurisync.hosted.juntada_drafts import JuntadaDrafts
 
 from .test_artifacts import make_pdf
 from .test_office_endpoint import OfficeCase
@@ -176,9 +178,9 @@ class JuntadaDraftsTest(OfficeCase):
         app.state.artifacts.root = self.root / "artifacts"
         return app
 
-    def grant(self, email=EMAIL):
+    def grant(self, email=EMAIL, *, portal=PORTAL):
         self.store.set_filing_permission(
-            "office-a", email, PORTAL, allow=True, user_ref=protocolo.user_ref(self.vault, "office-a", email)
+            "office-a", email, portal, allow=True, user_ref=protocolo.user_ref(self.vault, "office-a", email)
         )
 
     def connect(self, client, email=EMAIL):
@@ -220,15 +222,41 @@ class JuntadaDraftsTest(OfficeCase):
                 self.fail(f"Estado esperado: {target}. Último status: {status}")
             time.sleep(0.02)
 
-    def test_tools_exist_but_no_portal_is_enabled_by_default(self):
-        self.grant()
+    def test_defaults_require_permission_and_can_be_disabled(self):
+        self.configured = ("tjba-1g", "tjba-2g", "tjsc-1g", "tjsc-2g", "trf1-1g", "trf1-2g", "tjdft-1g", PORTAL)
+        with TestClient(self.app_for(), base_url=BASE) as client:
+            _, send = self.connect(client)
+            assert self.ok(send, "list_portais", contracts.JuntadaFilingPortals) == {"portals": []}
+            for portal in self.configured:
+                self.store.set_filing_permission(
+                    "office-a", EMAIL, portal, allow=True, user_ref=protocolo.user_ref(self.vault, "office-a", EMAIL)
+                )
+            assert self.ok(send, "list_portais", contracts.JuntadaFilingPortals) == {
+                "portals": ["tjba-1g", "tjba-2g", "tjsc-1g", "tjsc-2g", "trf1-1g", "trf1-2g"]
+            }
+        with TestClient(self.app_for({}), base_url=BASE) as client:
+            _, send = self.connect(client)
+            assert self.ok(send, "list_portais", contracts.JuntadaFilingPortals) == {"portals": []}
+
+    def test_default_tools_offer_only_validated_installations_with_own_catalog(self):
+        self.configured = ("trt10-1g", "trt20-1g", "trt10-2g", "trt5-1g", "trt5-2g", "tst", "trt20-2g")
+        for portal in self.configured:
+            self.grant(portal=portal)
         with TestClient(self.app_for(), base_url=BASE) as client:
             _, send = self.connect(client)
             assert {name for name in self.names(send) if name.endswith("_juntada")} == {
                 f"protocolo_{tool}_juntada" for tool in TOOLS
             }
-            assert self.ok(send, "list_portais", contracts.JuntadaFilingPortals) == {"portals": []}
-            self.refuse(send, "list_opcoes", "not_supported", portal=PORTAL)
+            listed = self.ok(send, "list_portais", contracts.JuntadaFilingPortals)
+            assert listed == {"portals": ["trt10-1g", "trt10-2g", "trt20-1g", "trt5-1g", "trt5-2g", "tst"]}
+            for portal, code in (("trt10-1g", "1012"), ("trt20-1g", "485")):
+                options = self.ok(send, "list_opcoes", contracts.JuntadaFilingOptionsPage, portal=portal)
+                assert {
+                    "campo": "tipo",
+                    "codigo": code,
+                    "rotulo": "Acordo",
+                } in options["items"]
+            self.refuse(send, "list_opcoes", "not_supported", portal="trt20-2g")
 
     def test_catalog_respects_portal_configuration_and_user_grant(self):
         with TestClient(self.app_for({PORTAL: self.adapter}), base_url=BASE) as client:
@@ -356,3 +384,14 @@ class JuntadaDraftsTest(OfficeCase):
             finally:
                 jobs.close()
             self.refuse(send, "get", "not_found", job_id=old.id)
+
+
+def test_regional_coverage_matches_default_registrations():
+    report = Path(__file__).resolve().parents[2] / "docs/protocolo/cobertura-regionais.md"
+    rows = [line.split("|") for line in report.read_text(encoding="utf-8").splitlines() if line.startswith("| ")][2:]
+    initials = catalogues()
+    petitions = JuntadaDrafts(mock.Mock()).preparations
+    assert len(rows) == len({row[1].strip() for row in rows}) == 26
+    for _, key, initial, petition, _, _ in rows:
+        assert (key.strip() in initials) == (initial.strip() == "Disponível"), key
+        assert (key.strip() in petitions) == (petition.strip() == "Ciclo"), key

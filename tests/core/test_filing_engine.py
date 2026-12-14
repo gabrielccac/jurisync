@@ -933,17 +933,32 @@ def test_shutdown_and_start_are_serialized(store, spec, portal):
 
 def test_the_heartbeat_keeps_a_long_run_alive(store, spec, portal):
     adapter = Adapter(portal)
-    adapter.block = threading.Event()
-    runner = FilingRunner(store, {"portal-a": adapter}, owner=OWNER, lease_seconds=0.5, heartbeat_seconds=0.05)
+    blocked = threading.Event()
+    release = threading.Event()
+
+    class UploadGate:
+        def wait(self, timeout):
+            blocked.set()
+            release.wait()
+
+    adapter.block = UploadGate()
+    now = time.time()
+    runner = FilingRunner(
+        store, {"portal-a": adapter}, owner=OWNER, lease_seconds=10, heartbeat_seconds=0.05, clock=lambda: now
+    )
     try:
         snapshot = runner.enqueue(spec, idempotency_key="key-1")
-        for _ in range(12):  # more than twice the lease
-            time.sleep(0.1)
-            assert runner.status(spec.tenant, snapshot.job_id).state in ("queued", "creating_remote", "preparing")
-        adapter.block.set()
+        assert blocked.wait(5)
+        # Only the heartbeat thread can renew while the upload is blocked.
+        for _ in range(5):  # advance through 2.5 leases without racing the CI scheduler
+            now += 5
+            wait_for(lambda expected=now + 10: store.require_job(spec.tenant, snapshot.job_id).lease_until == expected)
+            assert runner.status(spec.tenant, snapshot.job_id).state == "preparing"
+        release.set()
         assert runner.wait(snapshot.job_id, timeout=5)
         assert runner.status(spec.tenant, snapshot.job_id).state == "ready"
     finally:
+        release.set()
         assert runner.shutdown(timeout=5)
 
 
