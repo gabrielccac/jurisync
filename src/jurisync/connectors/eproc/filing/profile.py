@@ -45,6 +45,7 @@ FIRST_INSTANCE = (
     ("classe", "selIdClasseJudicial"),
     ("sigilo", "selIdSigilo"),
 )
+TRIBUNAL = tuple(pair for pair in FIRST_INSTANCE if pair[0] != "rito")
 
 PROFILES = {
     "trf4-1g-pr": FilingProfile(
@@ -54,7 +55,7 @@ PROFILES = {
     ),
     "tjsc-2g": FilingProfile(
         portal="tjsc-2g",
-        classification=tuple(field for field in FIRST_INSTANCE if field[0] != "rito"),
+        classification=TRIBUNAL,
         dependent_classes=True,
         subject_area="Direito Público (Câmara)",
         subject_options=(("010306", "Inquérito / Processo / Recurso Administrativo"),),
@@ -67,6 +68,11 @@ PROFILES = {
         subject_area="Fazenda Pública - Competência Residual",
         subject_options=(("010306", "Inquérito / Processo / Recurso Administrativo"),),
     ),
+    "trf4-1g-sc": FilingProfile("trf4-1g-sc", FIRST_INSTANCE, dependent_classes=True),
+    "trf4-1g-rs": FilingProfile("trf4-1g-rs", FIRST_INSTANCE, dependent_classes=True),
+    "trf6-1g": FilingProfile("trf6-1g", FIRST_INSTANCE, dependent_classes=True),
+    "trf4-2g": FilingProfile("trf4-2g", TRIBUNAL),
+    "trf6-2g": FilingProfile("trf6-2g", TRIBUNAL),
 }
 
 
