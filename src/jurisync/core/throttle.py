@@ -351,7 +351,11 @@ def install() -> None:
                 response = original(self, method, url, *args, **kwargs)
                 return response
             finally:
-                service.count_request(getattr(response, "status_code", None), transport=True)
+                service.count_request(
+                    getattr(response, "status_code", None),
+                    transport=True,
+                    redirects=getattr(response, "redirect_count", 0),
+                )
 
         def request(self: Any, method: Any, url: Any, *args: Any, **kwargs: Any) -> Any:
             host = _host_of(self, url)

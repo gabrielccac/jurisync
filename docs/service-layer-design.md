@@ -77,7 +77,7 @@ O mesmo código roda via stdio e HTTP local. A tabela mostra a allowlist de `cor
 | Eproc | `eproc_get_counters`, `eproc_list_intimacoes` | 30 s |
 | e-SAJ | `esaj_list_messages`, `esaj_list_intimacoes` | 30 s |
 | JPe | `jpe_get_counters`, `jpe_list_intimacoes` | 30 s |
-| STJ | `stj_get_counters` | 30 s |
+| STJ | `stj_get_counters` | 30 s no modo rápido. No modo completo, só a varredura de vistas fica em cache por 30 s. |
 | Tucujuris | `tucujuris_list_intimacoes` | 30 s |
 | Projudi | `projudi_list_intimacoes` | 30 s |
 
@@ -150,15 +150,15 @@ uma leitura. Meta medida: `get_process` seguido de `read_documents` no mesmo pro
 ## 6. Medição (o que o escritório consome)
 
 O evento JSON `call` registra `duration_ms`, `portal_requests`, `logins`, `cache_hit` e `source`
-(`live`, `cache` ou `single_flight`). Cada chamada mede o pr?prio tempo, incluindo a espera.
-A execu??o que consultou o portal recebe a contagem de requisi??es, inclusive as que falharam.
-Cada chamada s?ncrona do curl conta uma vez. Quando nenhuma ? observada, usamos os eventos de
-`core.http.log_request`, mesmo com o log HTTP desligado. Em opera??es mistas esse crit?rio pode
-subestimar o total. Redirecionamentos autom?ticos do curl e tr?fego do navegador ficam fora da medida.
-`logins` conta as tentativas do pool e `session_retries` conta repeti??es por expira??o de sess?o.
-`session_cache_hits` e `session_cache_misses` contam consultas ao cache interno de sess?o.
-O cache de sess?o do PJe e do e-SAJ separa escrit?rio, assinatura das credenciais e identidade da sess?o.
-A reutiliza??o conserva a validade original. Cada inst?ncia limita as sess?es e as entradas por sess?o.
+(`live`, `cache` ou `single_flight`). Cada chamada mede o próprio tempo, incluindo a espera.
+A execução que consultou o portal recebe a contagem de requisições, inclusive as que falharam.
+Cada chamada síncrona do curl conta uma vez, acrescida dos redirecionamentos informados em `http_redirects`.
+Quando nenhuma é observada, usamos os eventos de `core.http.log_request`, mesmo com o log HTTP
+desligado. Em operações mistas esse critério pode subestimar o total. O tráfego do navegador fica fora da medida.
+`logins` conta as tentativas do pool e `session_retries` conta repetições por expiração de sessão.
+`session_cache_hits` e `session_cache_misses` contam consultas ao cache interno de sessão.
+O cache de sessão separa escritório, assinatura das credenciais e identidade da sessão.
+A reutilização conserva a validade original. Cada instância limita as sessões e as entradas por sessão.
 Os eventos seguem a regra de privacidade dos logs existentes. A tabela persistente abaixo fica para a
 etapa de relatórios.
 

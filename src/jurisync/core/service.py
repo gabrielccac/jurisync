@@ -48,6 +48,7 @@ def read_ttl(name: str) -> int | None:
 @dataclass
 class Usage:
     transport_requests: int = 0
+    redirects: int = 0
     reported_requests: int = 0
     session_retries: int = 0
     cache_hits: int = 0
@@ -61,7 +62,8 @@ class Usage:
         with self.lock:
             return {
                 # A connector may also log a curl call. Never add those two counts.
-                "portal_requests": self.transport_requests or self.reported_requests,
+                "portal_requests": (self.transport_requests or self.reported_requests) + self.redirects,
+                "http_redirects": self.redirects,
                 "logins": self.logins,
                 "cache_hit": self.source == "cache",
                 "source": self.source,
@@ -74,12 +76,14 @@ class Usage:
 usage: ContextVar[Usage | None] = ContextVar("jurisync_usage", default=None)
 
 
-def count_request(status: int | None, *, transport: bool = False) -> None:
+def count_request(status: int | None, *, transport: bool = False, redirects: int = 0) -> None:
     """Count curl dispatches including failures, falling back to explicit reports for other clients."""
     if (meter := usage.get()) is not None:
         with meter.lock:
             if transport:
                 meter.transport_requests += 1
+                if type(redirects) is int and redirects > 0:
+                    meter.redirects += redirects
             else:
                 meter.reported_requests += 1
             if status is None or (isinstance(status, int) and status >= 400):
@@ -215,6 +219,7 @@ class ReadCache:
         self.clock = clock
         self._lock = Lock()
         self._results: OrderedDict[_ReadKey, tuple[float, bytes]] = OrderedDict()
+        self._next_expiry = float("inf")
         self._size = 0
         self._flights: dict[str, dict[_ReadKey, _Flight]] = {}
         self._flight_count = 0
@@ -246,8 +251,13 @@ class ReadCache:
         while True:
             with self._lock:
                 now = self.clock()
-                for expired in [key for key, (until, _) in self._results.items() if until <= now]:
-                    self._discard(expired)
+                if now >= self._next_expiry:
+                    self._next_expiry = float("inf")
+                    for candidate, (until, _) in list(self._results.items()):
+                        if until <= now:
+                            self._discard(candidate)
+                        else:
+                            self._next_expiry = min(self._next_expiry, until)
                 if ttl and key in self._results:
                     _, payload = self._results[key]
                     self._results.move_to_end(key)
@@ -305,7 +315,9 @@ class ReadCache:
                 if retain and isinstance(outcome, bytes) and ttl:
                     if key in self._results:
                         self._discard(key)
-                    self._results[key] = (self.clock() + ttl, outcome)
+                    until = self.clock() + ttl
+                    self._next_expiry = min(self._next_expiry, until)
+                    self._results[key] = (until, outcome)
                     self._size += len(outcome)
                     while len(self._results) > self.max_entries or self._size > self.max_bytes:
                         self._discard(next(iter(self._results)))

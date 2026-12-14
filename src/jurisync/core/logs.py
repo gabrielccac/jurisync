@@ -20,6 +20,7 @@ EXTRA = (
     "error_code",
     "duration_ms",
     "portal_requests",
+    "http_redirects",
     "logins",
     "source",
     "cache_hit",
