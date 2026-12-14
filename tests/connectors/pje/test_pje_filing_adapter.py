@@ -340,6 +340,32 @@ def test_an_address_with_the_right_cep_and_another_number_is_not_reused(server, 
     assert step.address_selected(ref, author) is True
 
 
+@pytest.mark.parametrize("numbers", [[], ["99"], ["10", "10"], ["10"]])
+def test_tjmg_only_selects_one_existing_address(artifacts, numbers):
+    from jurisync.connectors.pje.filing.author import AuthorStep
+    from jurisync.connectors.pje.filing.parties import PartiesStep
+    from jurisync.connectors.pje.filing.plan import Address, Author
+
+    portal = replace(TRF5, key="tjmg-pje-1g")
+    server = make_server(portal)
+    draft = server.new_draft()
+    addresses = [{"cep": "50000-000", "numero": number} for number in numbers]
+    server.people[AUTHOR_CPF].addresses.extend(addresses)
+    author = Author(AUTHOR, AUTHOR_CPF, Address("50000-000", "10"))
+    with adapter_for(server, artifacts, portal).transport() as transport:
+        transport.bind(draft.id)
+        ref = transport.draft_ref(draft_link(transport, draft), draft.id, issued=True)
+        step = AuthorStep(transport, PartiesStep(transport))
+        if numbers == ["10"]:
+            assert step.ensure(ref, author)["added"]
+            assert step.address_selected(ref, author)
+        else:
+            with pytest.raises(RuntimeError, match="one registered address"):
+                step.ensure(ref, author)
+            assert not draft.active
+        assert server.people[AUTHOR_CPF].addresses == addresses
+
+
 def test_a_priority_shown_only_in_the_selector_is_still_added(server, artifacts):
     from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
     from jurisync.connectors.pje.filing.plan import Characteristics

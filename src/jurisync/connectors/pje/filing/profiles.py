@@ -225,7 +225,7 @@ TJMG_1G = PjeFilingProfile(
     classification_combos=READ_CLASSIFICATION["tjmg-pje-1g"],
     allow_delete_confirmation_by_second_search=True,
     reuse_draft_view=True,
-    additional_passive_roles=frozenset({"réu/ré"}),
+    additional_passive_roles=frozenset({"reu/re"}),
 )
 
 # Access still requires the catalog's evidence of live writing.

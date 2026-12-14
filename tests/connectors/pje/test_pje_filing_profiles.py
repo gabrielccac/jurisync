@@ -1314,6 +1314,9 @@ def test_the_reread_of_one_control_for_two_attributes_is_inconclusive():
 
 
 def test_tjmg_uses_its_verified_classification():
+    from jurisync.connectors.pje.filing.plan import normalized_role
+
+    assert normalized_role("RÉU/RÉ") in profile_for("tjmg-pje-1g").additional_passive_roles
     transport = PjeTransport(portals.pje("tjmg-pje-1g"), None)
     with transport.reading():
         assert ClassificationStep(transport).combos == TRF5_COMBOS

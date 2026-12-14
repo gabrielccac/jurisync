@@ -257,6 +257,20 @@ def test_resume_refuses_changed_draft(scenario, change):
     assert portal.writes == [("POST", MINUTE), ("POST", ATTACH)]
 
 
+def test_edit_between_uploads_stops_before_next_attachment(scenario):
+    portal, _, preparation, spec = scenario
+
+    class EditingCheckpoint(Checkpoint):
+        def emit_event(self, phase, code, **kwargs):
+            super().emit_event(phase, code, **kwargs)
+            if code == "document_attached":
+                portal.main["anexos"][0]["sigiloso"] = True
+
+    with pytest.raises(FilingNeedsHuman):
+        preparation.prepare(spec, EditingCheckpoint())
+    assert portal.writes == [("POST", MINUTE), ("POST", ATTACH)]
+
+
 def test_delete_preserves_edited_attachment(scenario):
     portal, _, preparation, spec = scenario
     checkpoint = Checkpoint()

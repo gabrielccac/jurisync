@@ -347,7 +347,9 @@ def test_tjsc_selects_exact_residual_competence(sc_request, monkeypatch, matches
         post.assert_not_called()
 
 
-@pytest.mark.parametrize("state", ["edited", "same_session", "still_present", "removed"])
+@pytest.mark.parametrize(
+    "state", ["edited", "same_session", "still_present", "removed", "already_absent", "reappeared"]
+)
 def test_tjsc_confirms_deletion_independently(sc_request, monkeypatch, state):
     from contextlib import nullcontext
     from unittest.mock import Mock
@@ -357,19 +359,23 @@ def test_tjsc_confirms_deletion_independently(sc_request, monkeypatch, state):
     first, second = Mock(), Mock()
     first.session_identity.return_value = "one"
     second.session_identity.return_value = "one" if state == "same_session" else "two"
-    first._pending.return_value = (None, {"7": object()})
-    second._pending.return_value = (None, {"7": object()} if state == "still_present" else {})
+    first._pending.return_value = (None, {} if state in ("already_absent", "reappeared") else {"7": object()})
+    second._pending.return_value = (None, {"7": object()} if state in ("still_present", "reappeared") else {})
     if state == "edited":
         first.verify.side_effect = FilingNeedsHuman("alterada")
     monkeypatch.setattr(adapter, "_session", Mock(side_effect=[nullcontext(first), nullcontext(second)]))
-    if state == "removed":
+    if state == "already_absent":
+        adapter.delete_remote_draft(sc_spec(request, spec), "7")
+        first.delete.assert_not_called()
+        second._pending.assert_called_once()
+    elif state == "removed":
         adapter.delete_remote_draft(sc_spec(request, spec), "7")
         first.delete.assert_called_once_with("7")
         second._pending.assert_called_once()
     else:
         with pytest.raises(FilingNeedsHuman):
             adapter.delete_remote_draft(sc_spec(request, spec), "7")
-        if state == "edited":
+        if state in ("edited", "reappeared"):
             first.delete.assert_not_called()
 
 

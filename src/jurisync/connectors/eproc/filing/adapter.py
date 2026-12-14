@@ -148,10 +148,11 @@ class EprocFilingAdapter:
             with self._session() as transport:
                 if self.profile.portal == "tjsc-1g":
                     deleting_session = transport.session_identity()
-                    if remote_draft_id not in transport._pending()[1]:
-                        return
-                    transport.verify(remote_draft_id, plan)
-                transport.delete(remote_draft_id)
+                    if remote_draft_id in transport._pending()[1]:
+                        transport.verify(remote_draft_id, plan)
+                        transport.delete(remote_draft_id)
+                else:
+                    transport.delete(remote_draft_id)
             if self.profile.portal == "tjsc-1g":
                 with self._session() as independent:
                     if (

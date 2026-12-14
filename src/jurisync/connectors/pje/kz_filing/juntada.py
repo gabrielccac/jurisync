@@ -367,8 +367,9 @@ class KzJuntadaSession:
         for order, (doc, ref) in enumerate(self.attachments[attached:], attached + 1):
             context.heartbeat()
             body = self._pdf(doc, ref, catalog.attachment_types[doc.tipo])
-            current = self._owned(remote_id)
-            if current is None or not isinstance(rows := current.get("anexos", []), list) or len(rows) != order - 1:
+            # A previous attachment may have been edited without changing the row count.
+            _, current_count = self._checked(remote_id)
+            if current_count != order - 1:
                 raise FilingNeedsHuman("A minuta mudou durante a inclusão dos anexos.")
             self.api.save_attachment(
                 str(self.process),
