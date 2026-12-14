@@ -82,16 +82,20 @@ class SessionCache[K: Hashable, V]:
         service.count_cache(entry is not None)
         return entry
 
-    def put(self, session: object, key: K, value: V) -> None:
+    def put(self, session: object, key: K, value: V, *, stored_at: float | None = None) -> None:
+        """Store a value with an optional earlier monotonic timestamp for its absolute TTL."""
         with self._lock:
+            now = time.monotonic()
+            entry = Entry(now if stored_at is None else min(stored_at, now), value)
+            if not self._fresh(entry, now):
+                return
             state = self._state(session, create=True)
             if state is None:
                 return
-            now = time.monotonic()
-            for old_key, entry in list(state.entries.items()):
-                if not self._fresh(entry, now):
+            for old_key, old_entry in list(state.entries.items()):
+                if not self._fresh(old_entry, now):
                     state.entries.pop(old_key)
-            state.entries[key] = Entry(now, value)
+            state.entries[key] = entry
             state.entries.move_to_end(key)
             if len(state.entries) > self._max_entries:
                 state.entries.popitem(last=False)

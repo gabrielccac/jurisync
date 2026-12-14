@@ -22,7 +22,7 @@ the Eproc pending queues kept 120 s per session, and the draft tools removed fro
   `source`, `session_cache_hits` and `session_cache_misses`. Sum hits and misses across calls for a session
   cache hit rate. Group by tool and source to separate live requests from cached and shared results.
   Count each synchronous curl dispatch once, even on failure. Where no curl dispatch is observed, count
-  explicit HTTP reports. Browser traffic and automatic redirects inside curl are outside this measure.
+  explicit HTTP reports. The total includes redirects reported by curl. Browser traffic is outside this measure.
 - `JURISYNC_READ_CACHE=off` disables both mechanisms. See the
   [service-layer design](service-layer-design.md#41-implementado-na-onda-4) for per-tool TTLs and cache limits.
 
@@ -189,3 +189,27 @@ at once with an "as of" time; a live read happens only when asked (`refresh=true
 - Gains: sub-second answers, less load on the portals (lower risk of being blocked), and the base for new-expediente
   alerts (in `roadmap.md`, "Pendências conhecidas").
 - Costs: one more moving part, and data a few minutes old, acceptable for daily routines.
+
+## Operator checks
+
+Use `jurisync-hosted metrics --tenant office-a < calls.jsonl` with a time-bounded export of the server's JSON logs.
+Omit the filter to combine offices. Rows are grouped by tool and portal and ordered by request volume.
+The request average uses measured calls only. Older events contribute to duration and error counts.
+The 95th percentile uses nearest rank. Session hit rate is a fraction, or null without lookups.
+Use `jurisync-hosted alerts office-a` to check A1 files expiring within 30 days, expired or unreadable files,
+and recorded refusals without attempting a login. A recorded refusal is historical evidence, not a live check.
+
+For quick STJ totals, pass `include_open_vistas=false`. Missing vista fields mean the scan was skipped.
+The default checks the active list and shares only a completed vista scan for up to 30 seconds.
+The first 100 represented processes can still require 200 individual lookups.
+The Eproc session retains up to eight recent processes for 30 seconds, checking details and event changes
+on reuse. Opening a document clears those entries. PJe KZ reuses only complete expediente listings.
+
+Run the offline regression subset with
+`uv run pytest -q tests/connectors/stj/test_stj.py tests/connectors/eproc/test_eproc_ciencia.py tests/connectors/pje/test_pje_kz_requests.py tests/core/test_service.py tests/hosted/test_operations.py`.
+The full CI suite includes these request-count assertions.
+
+For local iterations run `uv run python -m tools.test_changed --list` from the repository root to inspect
+the selection, then omit `--list` to run it. The default compares the working tree to HEAD and includes
+untracked files. Use `--base origin/main` to include committed changes. Shared code and fixtures select
+the full suite. This shortcut does not replace the required repository gates.

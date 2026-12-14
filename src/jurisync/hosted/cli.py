@@ -817,6 +817,10 @@ def main(
 ) -> int:
     parser = argparse.ArgumentParser(prog="jurisync-hosted", description="Servidor remoto do Jurisync.")
     commands = parser.add_subparsers(dest="command", required=True)
+    metrics = commands.add_parser("metrics", help="resume eventos JSON de chamadas MCP recebidos pela entrada padrão")
+    metrics.add_argument("--tenant")
+    alerts = commands.add_parser("alerts", help="certificados e recusas registradas, sem tentar login")
+    alerts.add_argument("tenant")
     commands.add_parser("init", help="cria a pasta de dados e mostra uma chave nova para o cofre")
     vault = commands.add_parser("vault", help="rotação da chave-mestra").add_subparsers(dest="action", required=True)
     vault.add_parser("prepare", help="gera a chave nova e conserva a anterior para leitura").add_argument(
@@ -954,7 +958,19 @@ def main(
     protocolo.add_argument("portal")
 
     args = parser.parse_args(argv)
-    if args.command == "init":
+    if args.command == "metrics":
+        from jurisync.hosted.operations import report
+
+        say(json.dumps(report(sys.stdin, args.tenant), ensure_ascii=False))
+    elif args.command == "alerts":
+        from jurisync.hosted.operations import office_alerts
+
+        with open_store() as store:
+            office = require_existing(store, args.tenant)
+            values, files = open_vault().get(args.tenant)
+            found = access.certificates(access.tenant_values(office, values), files)
+            say(json.dumps(office_alerts(found, store.refusals(args.tenant)), ensure_ascii=False))
+    elif args.command == "init":
         data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
         open_store().close()
         say(f"Pasta de dados: {data_dir()}")

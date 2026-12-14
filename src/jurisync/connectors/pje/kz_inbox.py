@@ -161,6 +161,29 @@ def _keep(row, filters):
     return not (filters.get("to") and (not day or day > filters["to"]))
 
 
+def _panel_rows(api, bucket, max_pages, *, process_number=None):
+    """Read the same paginated list used by the inbox and acervo."""
+    rows, total, pages = [], bucket["count"] or 0, 1
+    if not total or max_pages < 1:
+        return rows, total, pages
+    params = {
+        "idPainelAdvogadoEnum": bucket["index"],
+        "tipoPainelAdvogado": bucket["index"],
+        "tamanhoPagina": PAGE_SIZE,
+    }
+    if process_number:
+        params["numeroProcesso"] = process_number
+    path = f"/paineladvogado/{api.user}/processos"
+    for page in range(1, max_pages + 1):
+        data = api.json(path, {**params, "pagina": page}, label="PJe panel list")
+        pages = data.get("qtdPaginas") or 0
+        total = data.get("totalRegistros") or 0
+        rows.extend(data.get("resultado") or [])
+        if page >= pages:
+            break
+    return rows, total, pages
+
+
 def read_inbox(session, portal, *, bucket=None, regions=None, filters=None, max_pages=25):
     """Rows of a bucket, grouped by órgão julgador (one inbox each), all pages up to ``max_pages``."""
     filters = filters or {}
@@ -173,25 +196,14 @@ def read_inbox(session, portal, *, bucket=None, regions=None, filters=None, max_
     brief = dict(selected)
     if not selected["count"]:
         return {"success": True, "portal": portal, "bucket": brief, "inboxes": [], "complete": True}
-    params = {
-        "idPainelAdvogadoEnum": selected["index"],
-        "tipoPainelAdvogado": selected["index"],
-        "tamanhoPagina": PAGE_SIZE,
-    }
-    if filters.get("processNumber"):
-        parse_process_number(filters["processNumber"])
-        params["numeroProcesso"] = filters["processNumber"]
-    rows, total, pages = [], 0, 1
-    page = 1
-    while page <= min(pages, max_pages):
-        data = api.json(f"/paineladvogado/{api.user}/processos", {**params, "pagina": page}, label="PJe panel list")
-        pages = data.get("qtdPaginas") or 0
-        total = data.get("totalRegistros") or 0
-        rows.extend(parse_row(item) for item in data.get("resultado") or [])
-        page += 1
+    process_number = filters.get("processNumber")
+    if process_number:
+        parse_process_number(process_number)
+    rows, total, pages = _panel_rows(api, selected, max_pages, process_number=process_number)
     complete = len(rows) >= total
     groups, kept = {}, []
-    for row in rows:
+    for item in rows:
+        row = parse_row(item)
         path = [selected["label"], row["orgaoJulgador"]]
         if regions and not any(r.casefold() in " / ".join(path).casefold() for r in regions):
             continue
@@ -248,37 +260,27 @@ def read_acervo(session, portal, *, regions=None, max_pages=25):
         raise ValueError(f"PJe panel has no Acervo bucket; buckets on this portal: {[b['label'] for b in buckets]}")
     jurisdictions, items = [], {}
     for bucket in selected:
-        params = {"idPainelAdvogadoEnum": bucket["index"], "tipoPainelAdvogado": bucket["index"]}
-        rows, total, pages, page = 0, bucket["count"] or 0, 1, 1
-        while bucket["count"] and page <= min(pages, max_pages):
-            data = api.json(
-                f"/paineladvogado/{api.user}/processos",
-                {**params, "tamanhoPagina": PAGE_SIZE, "pagina": page},
-                label="PJe panel list",
+        rows, total, pages = _panel_rows(api, bucket, max_pages)
+        for item in rows:
+            row = parse_row(item)
+            if regions and not any(t.casefold() in (row["orgaoJulgador"] or "").casefold() for t in regions):
+                continue
+            items.setdefault(
+                row["processId"] or row["processNumber"],
+                {
+                    "processNumber": row["processNumber"],
+                    "processId": row["processId"],
+                    "classe": row["classe"],
+                    "partes": _parties(item),
+                    "orgaoJulgador": row["orgaoJulgador"],
+                    "distribuidoEm": _date(item.get("dataAutuacao")),
+                    "arquivadoEm": _date(item.get("dataArquivamento")),
+                    "jurisdicao": row["orgaoJulgador"],
+                    "caixa": bucket["label"],
+                },
             )
-            pages, total = data.get("qtdPaginas") or 0, data.get("totalRegistros") or 0
-            for item in data.get("resultado") or []:
-                row = parse_row(item)
-                rows += 1
-                if regions and not any(t.casefold() in (row["orgaoJulgador"] or "").casefold() for t in regions):
-                    continue
-                items.setdefault(
-                    row["processId"] or row["processNumber"],
-                    {
-                        "processNumber": row["processNumber"],
-                        "processId": row["processId"],
-                        "classe": row["classe"],
-                        "partes": _parties(item),
-                        "orgaoJulgador": row["orgaoJulgador"],
-                        "distribuidoEm": _date(item.get("dataAutuacao")),
-                        "arquivadoEm": _date(item.get("dataArquivamento")),
-                        "jurisdicao": row["orgaoJulgador"],
-                        "caixa": bucket["label"],
-                    },
-                )
-            page += 1
         jurisdictions.append(
-            {"label": bucket["label"], "count": bucket["count"], "pages": pages, "complete": rows >= total}
+            {"label": bucket["label"], "count": bucket["count"], "pages": pages, "complete": len(rows) >= total}
         )
     return {
         "success": True,
@@ -296,7 +298,7 @@ ROW_DETAILS = ("tipo", "parte", "meio", "prazoDias", "semPrazo", "tipoPrazo")
 
 
 def _enrich_rows(api, rows):
-    """Fill type, recipient, medium and days of panel rows from their process' expedientes (one GET per process).
+    """Fill type, recipient, medium and days of panel rows from one expediente list per process.
 
     The panel list carries none of these; the process' expedientes list does. A failed read leaves the rows as they
     were and marks them with ``detalhesIndisponiveis``.
@@ -307,7 +309,7 @@ def _enrich_rows(api, rows):
             by_process.setdefault(row["processId"], []).append(row)
     for process_id, items in by_process.items():
         try:
-            expedientes, _ = read_expedientes(api, process_id)
+            expedientes, _ = read_expedientes(api, process_id, wanted=(row["expedienteId"] for row in items))
         except SessionExpired:
             raise
         except RuntimeError:
