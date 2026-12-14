@@ -239,7 +239,25 @@ def parse_expedientes(items):
     return result
 
 
-def read_expedientes(api, process_id):
+def read_expedientes(api, process_id, *, wanted=()):
+    """Reuse a complete list while it still covers all requested expediente IDs."""
+    wanted = set(wanted)
+    kept = kz.recall_notice(api.session, process_id, "expedientes")
+    if kept is not None and wanted.issubset(item["expedienteId"] for item in kept):
+        return kept, True
+    try:
+        items, complete = _read_expediente_pages(api, process_id)
+    except RuntimeError:
+        kz.forget_notices(api.session, process_id)
+        raise
+    if complete:
+        kz.keep_notice(api.session, process_id, "expedientes", items)
+    else:
+        kz.forget_notices(api.session, process_id)
+    return items, complete
+
+
+def _read_expediente_pages(api, process_id):
     """(every communication of the process, whether that is provably all of them).
 
     The endpoint answers in pages (``pagina``, ``qtdPaginas``, ``totalRegistros``; 20 rows each). The first request
@@ -253,15 +271,20 @@ def read_expedientes(api, process_id):
     if not isinstance(data, dict):
         raise RuntimeError("PJe expedientes did not return a paged list")
     rows = {item["id"]: item for item in data.get("resultado") or []}
-    total, pages = data.get("totalRegistros"), data.get("qtdPaginas") or 1
-    in_order = data.get("pagina") in (None, 1)
+    total, pages = data.get("totalRegistros"), data.get("qtdPaginas")
+    if pages is not None and (type(pages) is not int or pages < 0):
+        return parse_expedientes(list(rows.values())), False
+    pages = pages or 1
+    in_order = data.get("pagina") in (None, 1) and pages <= MAX_EXPEDIENTE_PAGES
     for page in range(2, min(pages, MAX_EXPEDIENTE_PAGES) + 1):
         data = api.json(path, {**params, "pagina": page}, label="PJe expedientes")
         if not isinstance(data, dict) or data.get("pagina") != page:
             in_order = False
             break
+        if data.get("totalRegistros", total) != total or data.get("qtdPaginas", pages) != pages:
+            in_order = False
         rows.update({item["id"]: item for item in data.get("resultado") or []})
-    complete = in_order and isinstance(total, int) and len(rows) >= total
+    complete = in_order and type(total) is int and total == len(rows)
     return parse_expedientes(list(rows.values())), complete
 
 
@@ -402,23 +425,16 @@ def _first_page(timeline):
 def _expedientes(api, process_id, diagnostics, wanted=None):
     """``(expedientes, complete)``; ``(None, False)`` when the list could not be read.
 
-    A complete list read within ``kz.NOTICE_SECONDS`` on this session is reused (``kz.recall_notice``); with
-    ``wanted`` (an expediente id) only when it lists that expediente. Only a complete list is kept, and a failed or
-    incomplete read drops the one kept."""
-    kept = kz.recall_notice(api.session, process_id, "expedientes")
-    if kept is not None and (wanted is None or any(item["expedienteId"] == str(wanted) for item in kept)):
-        return kept, True
+    With ``wanted`` (an expediente id), a cached list that omits that expediente is refreshed."""
     try:
-        expedientes, expedientes_complete = read_expedientes(api, process_id)
+        expedientes, expedientes_complete = read_expedientes(
+            api, process_id, wanted=() if wanted is None else (str(wanted),)
+        )
     except SessionExpired:
         raise
     except RuntimeError as error:
         expedientes, expedientes_complete = None, False
         diagnostics.append({"code": "expedientes_unavailable", "message": str(error)[:200]})
-    if expedientes is not None and expedientes_complete:
-        kz.keep_notice(api.session, process_id, "expedientes", expedientes)
-    else:
-        kz.forget_notices(api.session, process_id)
     if expedientes is not None and not expedientes_complete:
         diagnostics.append({"code": "expedientes_incomplete", "message": "the expedientes list was not read in full"})
     return expedientes, expedientes_complete

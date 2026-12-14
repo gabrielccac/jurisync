@@ -637,6 +637,54 @@ def test_history_refreshes_on_change_or_expiry_and_is_private_to_the_session():
         assert portal.actions.count("montar_tabela_eventos_filtrados") == 9
 
 
+def test_interleaved_process_reads_skip_search_and_history_until_the_original_expiry():
+    class TwoProcesses(Portal):
+        def route(self, method, url, data):
+            result = super().route(method, url, data)
+            if self.actions[-1] == "processo_pesquisa_rapida":
+                number = data["txtNumProcessoPesquisaRapida"]
+                result.headers["Location"] += f"&process={number}"
+            elif self.actions[-1] == "processo_selecionar" and f"process={OTHER}" in url:
+                return result.replace(NUMBER, OTHER)
+            return result
+
+    queue_action = "citacao_intimacao_pendente_listar"
+    portal = TwoProcesses(
+        detail=detail() + EXTRAS,
+        events=f"±{timeline()}±±{EVENTS_URL}±3",
+        processo_montar_informacoes_adicionais=INFORMATION,
+        audiencia_listar=HEARINGS,
+        exame_listar=EXAMS,
+        **{queue_action: queue(OTHER)},
+    )
+
+    def read_other():
+        return process.fetch_process(OTHER, session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="jfsc")
+
+    with mock.patch.object(process.time, "monotonic", return_value=100) as clock:
+        first = read(portal, None)
+        clock.return_value = 110
+        other = read_other()
+        assert first["ciencia"]["estado"] == "nenhuma"
+        assert other["ciencia"]["estado"] == "pendente"
+        portal.actions.clear()
+        clock.return_value = 120
+        assert read(portal, None) == first
+        assert portal.actions == ["processo_selecionar", "montar_tabela_eventos_filtrados"]
+        portal.actions.clear()
+        clock.return_value = 100 + process.REUSE_SECONDS
+        assert read(portal, None) == first
+        assert portal.actions.count("processo_pesquisa_rapida") == 1
+        assert portal.actions.count("montar_tabela_eventos_filtrados") == 3
+        assert portal.actions.count("audiencia_listar") == 1
+        portal.pages[queue_action] = queue(NUMBER)
+        assert read(portal, ["20"])["ciencia"]["estado"] == "dada"
+        portal.actions.clear()
+        assert read_other()["ciencia"]["estado"] == "nenhuma"
+        assert portal.actions.count("processo_pesquisa_rapida") == 1
+        assert portal.actions.count(queue_action) == 1
+
+
 def test_an_older_document_is_resolved_from_a_fresh_page_before_opening():
     class Older(Portal):
         def route(self, method, url, data):

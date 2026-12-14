@@ -41,9 +41,16 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "STJ counters: active and closed processes per OAB and unread CPE message status. Followed processes and open vistas cover the primary OAB and may be partial (first 20 followed and first 100 active processes). Read-only.",
+      "description": "STJ counters: active and closed processes per OAB and unread CPE message status. Followed processes and open vistas cover the primary OAB and may be partial (first 20 followed and first 100 active processes). Set include_open_vistas=false to omit the vista count and its partial flag. Read-only.",
       "inputSchema": {
-        "properties": {},
+        "properties": {
+          "include_open_vistas": {
+            "default": true,
+            "description": "Count open vistas for the primary OAB.",
+            "title": "Include Open Vistas",
+            "type": "boolean"
+          }
+        },
         "title": "stj_get_countersArguments",
         "type": "object"
       },

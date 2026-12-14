@@ -323,6 +323,9 @@ class JurisyncServer(MCPServer):
         except (TypeError, ValueError, AttributeError):
             # The SDK still validates and renders its own errors on the live path.
             return None, None
+        # Vistas have their own absolute TTL. A second TTL here could extend that window.
+        if name == "stj_get_counters" and normalized.get("include_open_vistas") is True:
+            ttl = 0
         if self._fixed_portal:
             normalized = {**normalized, "portal": self._fixed_portal}
         calls.annotate(portal=portal_key(normalized))

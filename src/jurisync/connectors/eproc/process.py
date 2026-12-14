@@ -4,7 +4,6 @@ document inventory and, after the ciência check, the documents asked for."""
 import hashlib
 import re
 import time
-import weakref
 from dataclasses import dataclass
 from urllib.parse import urljoin
 
@@ -39,21 +38,18 @@ from jurisync.connectors.eproc.parsers import (
 )
 from jurisync.core import cnj
 from jurisync.core.http import REDIRECTS
+from jurisync.core.session_cache import SessionCache
 
 MAX_EVENT_PAGES = 5  # event pages read per process; a longer timeline reports event_pagination_limit
 
 
-# One verified process per session. Consume the entry before any I/O, so an error or a
-# document opening cannot leave it behind. A cache hit never extends its lifetime.
 REUSE_SECONDS = 30
+REUSE_PROCESSES = 8
 
 
 @dataclass
 class _Recent:
-    portal: str
-    number: str
     url: str
-    started: float
     detail_hash: bytes
     first_hash: bytes = b""
     history: tuple | None = None
@@ -61,7 +57,7 @@ class _Recent:
     tree: list | None = None
 
 
-_recent = weakref.WeakKeyDictionary()
+_recent = SessionCache[tuple[str, str], _Recent](ttl=REUSE_SECONDS, max_entries=REUSE_PROCESSES)
 
 
 def _latest(events):
@@ -307,13 +303,14 @@ def fetch_process(
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
         started = time.monotonic()
-        previous = _recent.pop(session, None)
-        if previous and (
-            previous.portal != portal
-            or previous.number != process_number
-            or started - previous.started >= REUSE_SECONDS
-        ):
-            previous = None
+        cache_key = (portal, process_number)
+        entry = _recent.get(session, cache_key)
+        # Consume the entry before I/O so a failed read cannot leave it behind.
+        if document_ids is None:
+            _recent.discard(session, cache_key)
+        else:
+            _recent.clear(session)
+        previous = entry.value if entry is not None else None
         detail_url = previous.url if previous else None
         while True:
             if not detail_url:
@@ -334,7 +331,7 @@ def fetch_process(
         detail = parse_process_detail(detail_body, base_url)
         if detail.get("number") != process_number:
             return _failure(portal, process_number, "process_not_found")
-        current = _Recent(portal, process_number, detail_url, started, hashlib.sha256(detail_body.encode()).digest())
+        current = _Recent(detail_url, hashlib.sha256(detail_body.encode()).digest())
         if previous and previous.detail_hash != current.detail_hash:
             previous = None
         events, pagination, event_diagnostics = _event_pages(
@@ -350,8 +347,6 @@ def fetch_process(
         )
         if previous and (not current.first_hash or previous.first_hash != current.first_hash or event_diagnostics):
             previous = None
-        if previous:
-            current.started = previous.started
         selected_events = _latest(events) if scope == "latest" else events
         if include_extras:
             current.extras = (previous.extras if previous else None) or _process_extras(
@@ -431,5 +426,6 @@ def fetch_process(
         }
         answer = _redact(result)
         if document_ids is None and not diagnostics and not problem and (not include_extras or not extra_diagnostics):
-            _recent[session] = current
+            stored_at = entry.stored_at if previous is not None and entry is not None else started
+            _recent.put(session, cache_key, current, stored_at=stored_at)
         return answer

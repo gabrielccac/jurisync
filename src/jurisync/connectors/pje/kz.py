@@ -30,6 +30,7 @@ from curl_cffi.requests.exceptions import RequestException
 
 from jurisync import portals
 from jurisync.core.http import IMPERSONATE, TIMEOUT, log_request
+from jurisync.core.session_cache import SessionCache
 from jurisync.core.session_pool import SessionExpired
 
 API = "/pje-comum-api/api"
@@ -73,7 +74,9 @@ class SessionStore:
 
 
 _tokens = SessionStore()  # session -> {"claims": the token's claims, "until": wall time they are reused until}
-_notices = SessionStore()  # session -> {process id: {kind: (monotonic time, value)}}
+_notices = {
+    kind: SessionCache[str, list[dict]](NOTICE_SECONDS, NOTICE_PROCESSES) for kind in ("expedientes", "audiencias")
+}
 
 
 def kept_claims(session):
@@ -111,29 +114,22 @@ def forget_token(session):
 
 def recall_notice(session, process_id, kind):
     """A copy of the ``kind`` ("expedientes", "audiencias") kept for the process within ``NOTICE_SECONDS``, or None."""
-    entry = _notices.read(session, lambda kept: (kept.get(str(process_id)) or {}).get(kind))
-    if entry is None or time.monotonic() - entry[0] > NOTICE_SECONDS:
-        return None
-    return copy.deepcopy(entry[1])
+    entry = _notices[kind].get(session, str(process_id))
+    return None if entry is None else copy.deepcopy(entry.value)
 
 
 def keep_notice(session, process_id, kind, value):
     """Keep a read of the process for ``NOTICE_SECONDS`` (the caller keeps only complete reads)."""
-    value = copy.deepcopy(value)
-
-    def apply(kept):
-        entry = kept.pop(str(process_id), {})
-        entry[kind] = (time.monotonic(), value)
-        kept[str(process_id)] = entry
-        while len(kept) > NOTICE_PROCESSES:
-            del kept[next(iter(kept))]
-
-    _notices.change(session, apply)
+    _notices[kind].put(session, str(process_id), copy.deepcopy(value))
 
 
 def forget_notices(session, process_id=None):
     """Drop what is kept for the process (for every process when None): its ciência state may have changed."""
-    _notices.change(session, dict.clear if process_id is None else lambda kept: kept.pop(str(process_id), None))
+    for cache in _notices.values():
+        if process_id is None:
+            cache.clear(session)
+        else:
+            cache.discard(session, str(process_id))
 
 
 class Api:

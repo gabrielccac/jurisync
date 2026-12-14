@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from jurisync.connectors.pje import kz, kz_documents, kz_search, process
+from jurisync.connectors.pje import inbox, kz, kz_documents, kz_search, process
 from jurisync.connectors.pje.auth import sessions
 from tests.connectors.pje.test_pje_kz import NUMBER, Response, Session, fixture
 
@@ -114,6 +114,26 @@ def test_get_process_then_read_documents_read_the_expedientes_and_audiencias_onc
     assert [path for path, _ in session.calls[before:]] == [
         "/pje-comum-api/api/processos/id/1000001/documentos/id/9000005/conteudo"
     ]
+
+
+def test_inbox_and_process_share_complete_expedientes_on_the_same_session(clock):
+    session = TokenSession(clock)
+    assert inbox.read_inbox("trt7-1g", session=session)["inboxes"]
+    assert process.fetch_process(NUMBER, "page", portal="trt7-1g", session=session)["expedientes"]["complete"]
+    assert count(session, "/expedientes") == 1
+
+
+def test_expedientes_with_changed_page_counts_are_never_reused(clock):
+    def changing_pages(params):
+        page = params.get("pagina", 1)
+        data = fixture(f"expedientes_pagina_{page}")
+        return data if page == 1 else {**data, "qtdPaginas": 3}
+
+    session = TokenSession(clock, expedientes=changing_pages)
+    for _ in range(2):
+        result = process.fetch_process(NUMBER, "page", portal="trt7-1g", session=session)
+        assert result["expedientes"]["complete"] is False
+    assert count(session, "/expedientes") == 4
 
 
 def test_a_pending_act_is_still_reported_from_the_kept_expedientes(clock):

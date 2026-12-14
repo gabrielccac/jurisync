@@ -20,6 +20,7 @@ from mcp.client.client import Client
 
 from jurisync import portals
 from jurisync.connectors.stj import client, parsers, server
+from jurisync.core import session_cache
 from jurisync.core.responses import BUDGET, compact
 from jurisync.core.session_pool import SessionPool
 
@@ -624,6 +625,84 @@ class ServerTest(unittest.TestCase):
         self.assertFalse(data["unreadPortalMessage"])
         vistas = [r for r in self.session.http.sent if r[1].endswith("vistasEmAberto")][0]
         self.assertEqual(vistas[2], {"values": "22,33"})  # only the parties of BA000002
+
+    def test_lightweight_counters_omit_vistas_and_skip_the_active_list(self):
+        data, error = self.call("stj_get_counters", {"include_open_vistas": False})
+        self.assertFalse(error)
+        self.assertEqual((data["total"], data["processesOfInterest"], data["unreadPortalMessage"]), (7, 0, False))
+        self.assertNotIn("processesWithOpenVista", data)
+        self.assertNotIn("processesWithOpenVistaMayBePartial", data)
+        self.assertIn("Open vistas were omitted", data["notice"])
+        self.assertEqual(
+            [path for _, path, _, _ in self.session.http.sent],
+            [
+                "/api/advogados/minhasOABs/00000000001",
+                "/api/advogados/BA000002/qtdprocessotramitacao",
+                "/api/advogados/BA000002/processosInteresse",
+                "/api/mensagens/proxima",
+            ],
+        )
+
+    def test_counters_and_inbox_pages_share_the_scan_of_one_hundred_active_processes(self):
+        rows = [
+            {**ROW, "numeroRegistro": f"20269999{index:04}", "numeroUnico": f"{index:07}0020268110045"}
+            for index in range(1, 101)
+        ]
+        self.session.http.routes[("POST", "/api/advogados/processosFiltro")] = FakeResponse(payload=rows)
+        for row in rows:
+            path = f"/api/processo/{row['numeroRegistro']}"
+            self.session.http.routes[("GET", f"{path}/partesadvogados")] = FakeResponse(payload=PARTIES_LAWYER)
+            self.session.http.routes[("GET", f"{path}/vistasEmAberto")] = FakeResponse(
+                payload=[{**VISTA, "descricao": "x" * 900}]
+            )
+
+        clock = mock.Mock()
+        clock.monotonic.return_value = 100
+        with (
+            mock.patch.object(session_cache, "time", clock),
+            mock.patch.object(server.djen, "fetch_page", return_value={"count": 0, "items": []}),
+        ):
+            counters, error = self.call("stj_get_counters", {})
+            self.assertFalse(error)
+            self.assertEqual(counters["processesWithOpenVista"], 100)
+            self.assertTrue(counters["processesWithOpenVistaMayBePartial"])
+            self.assertEqual(len(self.session.http.sent), 205)
+
+            clock.monotonic.return_value = 129
+            first, error = self.call("stj_list_intimacoes", {})
+            self.assertFalse(error)
+            page_count = 1
+            page = first
+            returned = page["returned"]
+            self.assertIsNotNone(page["next"])
+            while page["next"] and page_count < 5:
+                page, error = self.call("stj_list_intimacoes", page["next"])
+                self.assertFalse(error)
+                page_count += 1
+                returned += page["returned"]
+            self.assertIsNone(page["next"])
+            self.assertEqual(returned, 100)
+            self.assertIn("first 100 active processes only", first["note"])
+            self.assertEqual(len(self.session.http.sent), 205 + page_count)
+
+            clock.monotonic.return_value = 130
+            refreshed, error = self.call("stj_list_intimacoes", {})
+            self.assertFalse(error)
+            self.assertEqual(refreshed["intimacoes"], first["intimacoes"])
+            self.assertEqual(len(self.session.http.sent), 406 + page_count)
+
+    def test_missing_vista_response_is_not_cached(self):
+        self.vista_routes([VISTA])
+        vista_route = ("GET", f"/api/processo/{REGISTRO}/vistasEmAberto")
+        response = self.session.http.routes[vista_route]
+        self.session.http.routes[vista_route] = FakeResponse(404)
+        _, error = self.call("stj_get_counters", {})
+        self.assertTrue(error)
+        self.session.http.routes[vista_route] = response
+        data, error = self.call("stj_get_counters", {})
+        self.assertFalse(error)
+        self.assertEqual(data["processesWithOpenVista"], 1)
+        self.assertEqual(sum((method, path) == vista_route for method, path, _, _ in self.session.http.sent), 2)
 
     def test_counters_count_an_oab_listed_under_two_paddings_once(self):
         # Allan, 26/11/2026: minhasOABs lists DF062376 and DF0062376, each with the same 19 processes

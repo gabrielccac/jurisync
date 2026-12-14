@@ -48,6 +48,22 @@ def test_tenants_credentials_and_session_instances_are_isolated():
         assert entry is not None and entry.value == "b"
 
 
+def test_put_with_original_timestamp_keeps_absolute_expiry(monkeypatch):
+    now = [5.0]
+    monkeypatch.setattr(session_cache.time, "monotonic", lambda: now[0])
+    cache = session_cache.SessionCache[str, str](ttl=10, max_entries=2)
+    session = Session()
+    cache.put(session, "old", "a", stored_at=0.0)
+    cache.put(session, "future", "b", stored_at=100.0)
+    assert cache.get(session, "old") == session_cache.Entry(0.0, "a")
+    assert cache.get(session, "future") == session_cache.Entry(5.0, "b")
+    now[0] = 10.0
+    cache.put(session, "expired", "c", stored_at=0.0)
+    assert cache.get(session, "old") is None
+    assert cache.get(session, "expired") is None
+    assert cache.get(session, "future") is not None
+
+
 def test_invalidation_and_telemetry(monkeypatch):
     observed = []
     monkeypatch.setattr(session_cache.service, "count_cache", observed.append)

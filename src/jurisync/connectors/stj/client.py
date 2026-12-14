@@ -206,9 +206,9 @@ def api(session, method, path, *, params=None, body=None, stream=False):
     return response
 
 
-def get_json(session, path, *, params=None, body=None, method="GET", empty=None):
+def get_json(session, path, *, params=None, body=None, method="GET", empty=None, allow_not_found=True):
     response = api(session, method, path, params=params, body=body)
-    if response.status_code in (204, 404):
+    if response.status_code == 204 or (response.status_code == 404 and allow_not_found):
         return empty
     if response.status_code != 200:
         raise StjError(f"STJ {path.split('/')[2]} failed (HTTP {response.status_code})")
@@ -237,8 +237,14 @@ def records_by_class(session, sigla, numero):
     return [row if isinstance(row, dict) else {"numeroRegistro": str(row)} for row in found]
 
 
-def parties(session, registro):
-    return get_json(session, f"/api/processo/{registro}/partesadvogados", params={"chaveDeAcesso": ""}, empty=[])
+def parties(session, registro, *, allow_not_found=True):
+    return get_json(
+        session,
+        f"/api/processo/{registro}/partesadvogados",
+        params={"chaveDeAcesso": ""},
+        empty=[],
+        allow_not_found=allow_not_found,
+    )
 
 
 def oabs(session):
@@ -266,7 +272,16 @@ def open_vistas(session, registro, seqs):
     if not seqs:
         return []
     values = ",".join(str(seq) for seq in seqs)
-    return get_json(session, f"/api/processo/{registro}/vistasEmAberto", params={"values": values}, empty=[]) or []
+    return (
+        get_json(
+            session,
+            f"/api/processo/{registro}/vistasEmAberto",
+            params={"values": values},
+            empty=[],
+            allow_not_found=False,
+        )
+        or []
+    )
 
 
 def download_piece(session, registro, sequencial_peca):
