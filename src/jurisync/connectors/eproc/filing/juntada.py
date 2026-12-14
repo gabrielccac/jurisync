@@ -1,4 +1,4 @@
-"""Read the TJSC movement form for a process listed in the lawyer's portfolio."""
+"""Read the Eproc movement form for a process listed in the lawyer's portfolio."""
 
 import json
 import re
@@ -15,6 +15,7 @@ from jurisync.core import cnj
 from jurisync.core.filing.juntada import JuntadaCatalog, JuntadaDocumentType
 from jurisync.core.filing.models import FilingNeedsHuman
 
+ATTACHMENT_LABELS = {"tjsc-1g": "Anexo", "tjsc-2g": "Anexo", "trf6-1g": "ANEXO"}
 MOVEMENT = "processo_movimento_consultar"
 OWNER = "preparar_processo_futura_movimentacao_subfrm"
 PREPARE = "preparar_processo_futura_movimentacao_movimentar"
@@ -43,7 +44,7 @@ def preparation_target(
     actions = form.select('[name="acao"]')
     scripts = "\n".join(el.get_text() for el in page.select("script:not([src])"))
     if (
-        portal not in ("tjsc-1g", "tjsc-2g")
+        portal not in ATTACHMENT_LABELS
         or str(form.get("method")).lower() != "post"
         or len(actions) != 1
         or actions[0].get("type") != "hidden"
