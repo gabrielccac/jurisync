@@ -1,4 +1,4 @@
-"""Draft-only TJSC petition for an existing case."""
+"""Draft-only Eproc petition for an existing case."""
 
 import hashlib
 import re
@@ -19,12 +19,14 @@ class EprocJuntadaAdapter:
     capabilities = FilingCapabilities(
         filing_types=("52",), max_attachment_bytes=11_000_000, modes=("draft_only",), supports_draft_delete=True
     )
-    catalog = JuntadaCatalog(
-        {"52": "PETIÇÃO"}, {"13": JuntadaDocumentType("PETIÇÃO")}, {"262": JuntadaDocumentType("Anexo")}
-    )
 
     def __init__(self, opener: OpenSession, portal: str = m.PORTAL):
-        m.check(portal in ("tjsc-1g", "tjsc-2g"))
+        m.check(portal in m.ui.ATTACHMENT_LABELS)
+        self.catalog = JuntadaCatalog(
+            {"52": "PETIÇÃO"},
+            {"13": JuntadaDocumentType("PETIÇÃO")},
+            {"262": JuntadaDocumentType(m.ui.ATTACHMENT_LABELS[portal])},
+        )
         self.portal = portal
         self.opener = opener
 
@@ -62,7 +64,7 @@ class MovementSession:
             not file.description.isascii() or len(file.description) > 100 or not file.description.isprintable()
             for file in self.files
         ):
-            raise InputError("Use descrições de até 100 caracteres sem acentos no TJSC.")
+            raise InputError("Use descrições de até 100 caracteres sem acentos no Eproc.")
 
     def in_portfolio(self) -> bool:
         session, panel, url = self.login

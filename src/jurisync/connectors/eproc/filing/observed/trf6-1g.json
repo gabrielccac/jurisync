@@ -5,7 +5,8 @@
   "write_status": "não validada",
   "observations": [
     "A lista inicial de classes muda com a escolha dos filtros. A seleção deve ser confirmada no formulário da instalação.",
-    "O portal filtra a área e a classe por localidade e rito."
+    "O portal filtra a área e a classe por localidade e rito.",
+    "Em 14/12/2026, a inicial reabriu sem a competência selecionada. A conferência dos PDFs exigiu nova seleção. Exclusão confirmada em sessão independente. A escrita automática continua bloqueada."
   ],
   "fields": [
     {

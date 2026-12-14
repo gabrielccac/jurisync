@@ -11,6 +11,7 @@ Família `eproc`. 24 campos (10 preenche e confere, 5 parcial, 9 ainda não).
 
 - A lista inicial de classes muda com a escolha dos filtros. A seleção deve ser confirmada no formulário da instalação.
 - O tribunal não apresenta o seletor de rito. Classes com processo originário exigem conferência específica.
+- Em 14/12/2026, a inicial reabriu sem a competência selecionada. A conferência dos PDFs exigiu nova seleção. Exclusão confirmada em sessão independente. A escrita automática continua bloqueada.
 
 ## Processo
 

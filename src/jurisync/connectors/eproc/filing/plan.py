@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 
 from jurisync.connectors.eproc.filing.catalog import catalog_of
-from jurisync.connectors.eproc.filing.profile import FilingProfile
+from jurisync.connectors.eproc.filing.profile import URBAN_RETIREMENT, FilingProfile
 from jurisync.core.errors import InputError, NotSupported
 from jurisync.core.filing import ArtifactRef, FilingRequestSnapshot
 from jurisync.core.filing.models import StoredFilingInput, thaw_json
@@ -87,6 +87,23 @@ def plan_for(spec: StoredFilingInput, profile: FilingProfile) -> DraftPlan:
         or folded(body) != "estado de santa catarina"
     ):
         raise InputError("No TJSC, use o assunto validado e a entidade Estado de Santa Catarina.")
+    federal = profile.federal_request(subject["codigo"])
+    if federal:
+        expected = {
+            "jurisdicao": profile.federal_location,
+            "classe": profile.federal_class,
+            "competencia": "Previdenciário",
+            "sigilo": "Sem Sigilo (Nível 0)",
+        }
+        if "rito" in classification:
+            expected.update(rito="JUIZADO ESPECIAL FEDERAL", competencia="Previdenciária")
+        if (
+            any(folded(classification[key]) != folded(value) for key, value in expected.items())
+            or subject["codigo"] != URBAN_RETIREMENT[0]
+            or folded(subject["nome"]) != folded(URBAN_RETIREMENT[1])
+            or folded(body) != folded(profile.federal_entity)
+        ):
+            raise InputError("Confira a autuação previdenciária validada no guia deste Eproc e a entidade INSS.")
     docs = []
     types = {folded(label): label for label, _ in profile.document_types}
     ordered = sorted(pedido.documentos, key=lambda doc: not doc.principal)
@@ -98,6 +115,7 @@ def plan_for(spec: StoredFilingInput, profile: FilingProfile) -> DraftPlan:
             ref is None
             or kind is None
             or not isinstance(secrecy, str)
+            or (federal and folded(secrecy) != folded("Sem Sigilo (Nível 0)"))
             or not isinstance(description, str)
             or set(fields) - {"tipo", "sigilo", "descricao"}
             or (kind == "PETIÇÃO INICIAL") != doc.principal

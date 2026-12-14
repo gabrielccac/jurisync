@@ -17,7 +17,7 @@ def test_guide_and_catalog_activate_only_the_validated_portal():
     for portal in PORTALS:
         catalog = catalog_of(portal)
         assert catalog.portal == portal
-        assert (catalog.write_problem() is None) == (portal in {"trf4-1g-pr", "tjsc-1g"})
+        assert (catalog.write_problem() is None) == (portal in {"trf4-1g-pr", "trf4-1g-sc", "tjsc-1g"})
         assert (GUIDES / f"{portal}.md").read_text(encoding="utf-8") == render_guide(catalog)
 
 

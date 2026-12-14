@@ -16,7 +16,7 @@ from jurisync.core.filing.models import (
 )
 
 
-@pytest.mark.parametrize("key", ["tjsc-1g", "tjsc-2g"])
+@pytest.mark.parametrize("key", ["tjsc-1g", "tjsc-2g", "trf6-1g"])
 def test_lifecycle_binds_the_saved_documents_before_deactivation(monkeypatch, key):
     content = b"%PDF-test"
     ref = ArtifactRef(
@@ -24,17 +24,20 @@ def test_lifecycle_binds_the_saved_documents_before_deactivation(monkeypatch, ke
     )
     request = JuntadaRequest(
         portal=key,
-        processo="0000001-00.2026.8.24.0001",
+        processo="0000001-00.2026.4.06.0001" if key == "trf6-1g" else "0000001-00.2026.8.24.0001",
         tipo="52",
         documentos=(JuntadaDocument(arquivo=ref.artifact_id, tipo="13", principal=True),),
     )
-    spec = JuntadaRequestSnapshot(tenant="office", user="user", court="TJSC", request=request, artifacts=(ref,))
+    spec = JuntadaRequestSnapshot(
+        tenant="office", user="user", court="TRF6" if key == "trf6-1g" else "TJSC", request=request, artifacts=(ref,)
+    )
 
     def login(portal):
         assert portal == key
         return nullcontext((None, "panel", "url"))
 
     adapter = EprocJuntadaAdapter(login, key)
+    assert adapter.catalog.attachment_types["262"].label == ("ANEXO" if key == "trf6-1g" else "Anexo")
     prep = Mock(fields={"hdnIdProcesso": "1" * 30}, owner="owner")
     row = Mock(key="2" * 30)
     row.verify.return_value = ("3" * 30,)

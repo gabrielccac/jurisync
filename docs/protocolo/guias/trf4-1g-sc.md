@@ -1,16 +1,101 @@
-# Catálogo de protocolo inicial do trf4-1g-sc
+# Protocolo inicial: trf4-1g-sc
 
-**Escrita não validada para trf4-1g-sc. O preparo exige gravar e reler um rascunho de teste.**
-Os estados dos campos descrevem a implementação da família do portal.
+## Como montar o pedido
 
-Leitura autenticada dos seletores de autuação do Eproc em 12/12/2026.
+1. Consulte ao vivo cada campo de lista longa do pedido e copie o rótulo completo da opção aplicável.
+   Use a fonte indicada na coluna Opções de cada campo.
+2. Para cada assunto, consulte a busca de assuntos do portal. Copie `codigo` e `nome` da linha selecionável
+   e registre em `busca` o texto consultado. Nunca presuma o código.
+   Informe o código, o nome do assunto e o texto de busca. A competência deve constar na lista devolvida pelo portal.
+3. Monte o JSON conforme o formato abaixo, com todos os campos que o caso pede.
+4. Valide o pedido offline. Corrija os problemas, confira os avisos e repita até obter `ok: true`.
 
-Família `eproc`. 27 campos (11 preenche e confere, 5 parcial, 11 ainda não).
+## Campos do portal
+
+O catálogo gera este guia com os campos observados na tela de autuação do portal.
+O catálogo usa esta fonte do portal (Autuação e conferência de minuta em sessões independentes em 14/12/2026). A skill do escritório orienta sobre advogados e marcações usuais.
+Use os ids das tabelas para montar o pedido.
+
+Família: `eproc`. Campos: 27 (11 preenche e confere, 5 parcial, 11 ainda não).
+
+Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial cobre) é recusado antes de
+qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado
+revisa e protocola.
+
+## Formato do pedido
+
+O pedido é um JSON com `portal`, `processo` (objeto), `partes` (lista) e `documentos` (lista). Cada chave usa
+o id da tabela sem o prefixo:
+
+- `processo.k` é a chave `k` de `processo`;
+- Em `processo.assuntos`, use `generic options --run DIR --assunto` para obter `codigo` e `nome`
+  da linha selecionável. Copie o texto consultado em `busca`. Nunca presuma o código CNJ.
+- `parte.k` é a chave `k` de uma parte; `parte.endereco.k` fica em `endereco` (objeto) e `representante.k`
+  em cada item de `representantes` (lista) da parte;
+- `documento.k` é a chave `k` de cada item de `documentos`.
+
+Chaves estruturais, sem id próprio na tabela:
+
+- `polo` de cada parte (`parte.polo`); o `papel` da parte é o campo do seu polo (`ativo`: `parte.papel_polo_ativo`).
+- Informe em `nome` a grafia do cadastro do portal. O Jurisync confere o nome do autor e do representante.
+- `arquivo` (o PDF, relativo à pasta do pedido) e `principal` (`true` na petição; um só) de cada documento.
+
+Um valor vazio (`null`, `""` ou `[]`) conta como ausente. Formato de cada tipo:
+
+| Tipo | Valor |
+|---|---|
+| choice | texto com o rótulo completo de uma das opções, tal como aparece no portal |
+| boolean | `true` ou `false` |
+| text | texto |
+| money | texto em reais, `"1.234,56"` |
+| cpf | texto com 11 dígitos, pontuação opcional (`"123.456.789-09"`) |
+| cnpj | texto com 14 dígitos, pontuação opcional (`"11.222.333/0001-00"`) |
+| lookup | texto da busca no portal; numa lista (assuntos), objetos com `codigo`, `busca` e `nome` |
+| file | caminho do PDF, relativo à pasta do pedido |
+
+Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opções confirmadas no portal.
+
+```json
+{
+  "portal": "trf4-1g-sc",
+  "processo": {
+    "jurisdicao": "ARARANGUÁ",
+    "rito": "JUIZADO ESPECIAL FEDERAL",
+    "competencia": "Cível",
+    "classe": "AÇÃO CIVIL COLETIVA",
+    "sigilo": "Sem Sigilo (Nível 0)",
+    "valor_causa": "1.000,00",
+    "assuntos": [
+      {
+        "codigo": "00000",
+        "busca": "texto da busca",
+        "nome": "NOME QUE O PORTAL MOSTRA"
+      }
+    ]
+  },
+  "partes": [
+    {
+      "polo": "ativo",
+      "tipo_pessoa": "Pessoa Física",
+      "cpf": "123.456.789-09",
+      "nome": "NOME FICTÍCIO DA PARTE"
+    }
+  ],
+  "documentos": [
+    {
+      "arquivo": "peticao.pdf",
+      "principal": true,
+      "tipo": "PETIÇÃO INICIAL",
+      "descricao": "Petição inicial"
+    }
+  ]
+}
+```
 
 ## Observações da autuação
 
-- A lista inicial de classes muda com a escolha dos filtros. A seleção deve ser confirmada no formulário da instalação.
-- O portal filtra a área e a classe por localidade e rito.
+- O catálogo registra opções da tela. A escrita está limitada ao recorte previdenciário abaixo.
+- Para o assunto 04010201 (APOSENTADORIA POR IDADE - URBANA (ART. 48/51)), use FLORIANÓPOLIS, Juizado Especial Federal, Previdenciária, PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL e JEF Previdenciária. Autor pessoa física já cadastrado, entidade ré INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS e nenhum sigilo. A inicial fica pendente para revisão.
 
 ## Processo
 
@@ -25,7 +110,7 @@ Família `eproc`. 27 campos (11 preenche e confere, 5 parcial, 11 ainda não).
 | `processo.valor_nao_aplicavel` | Não se aplica valor da causa | boolean |  |  |  | ainda não |
 | `processo.renuncia_valor` | Renúncia de valor | boolean |  | `processo.rito` |  | ainda não |
 | `processo.valor_alcada` | Valor de alçada | boolean |  | `processo.rito` |  | ainda não |
-| `processo.assuntos` | Assunto principal | lookup (lista) | sim | `processo.jurisdicao`, `processo.rito`, `processo.competencia`, `processo.classe` |  | parcial: Uma linha selecionável como principal, no formato codigo, nome e busca. A competência precisa ser unívoca para o pedido. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
+| `processo.assuntos` | Assunto principal | lookup (lista) | sim | `processo.jurisdicao`, `processo.rito`, `processo.competencia`, `processo.classe` |  | parcial: Informe apenas um assunto principal. O Eproc precisa confirmar o código, o nome e a competência. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
 
 ## Partes
 

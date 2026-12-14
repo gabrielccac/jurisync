@@ -196,3 +196,27 @@ Modele essa entrada com os modelos estritos de preparo em `core/filing/`. O `Fil
 4. **Reabrir ou excluir.** Reconstrua a entrada autenticada a partir do ID já confirmado, renovando chaves da sessão. Mostre ao advogado onde revisar e assinar no portal. Para excluir, releia o alvo e confirme que ele pertence ao job, ao mesmo processo e ainda está pendente. Use a remoção da minuta KZ, a desativação da pendência Eproc ou a exclusão JSF pela grade Documentos. Após a operação, confira a ausência da mesma pendência. Uma resposta ambígua pede inspeção antes de repetir.
 
 O preparo grava dados em um processo em andamento. Mudanças manuais entre preparo, retomada e exclusão podem alterar a ordem, o conteúdo ou o estado da minuta. Confira o estado imediatamente antes de excluir, recuse alterações em minutas alheias e use o checkpoint para evitar anexos ou petições duplicados após interrupções. A automação mantém assinatura, envio, ciência e resposta a expediente fora do fluxo de preparo.
+
+
+## Validação federal de 14/12/2026
+
+Em cada teste, o processo precisava pertencer à carteira e o editor precisava estar vazio.
+A conferência em nova sessão verificou o vínculo da minuta e os metadados dos dois PDFs
+fictícios. O evento `hash_unverifiable` indica que a releitura não comprovou os bytes remotos.
+As minutas ficaram pendentes para revisão, sem assinatura ou envio.
+
+| Instalação | Resultado da conferência |
+| --- | --- |
+| TRF1 1G e 2G | Manifestação e Documentos Diversos no editor do PJe. No 2º grau, nem todo atalho Peticionar apresentou a aba necessária. |
+| TRF3 1G | Manifestação e Documento Comprobatório. A linha de anexo usa `repeatAnexos`. |
+| TRF5 1G | Manifestação e Documentos Diversos. O link do Acervo usa `idProcesso`. |
+| TRF6 1G | Movimentação preparada com evento 52, PETIÇÃO (13) e ANEXO (262). |
+
+No TRF3 e TRF5, a leitura identificou os controles individuais de remoção do anexo
+e do principal. No TRF6, a lista de movimentações preparadas apresentou a ação de
+desativação. O registro dessas três instalações no serviço hospedado aguarda o teste
+de exclusão e a confirmação de ausência em sessão independente.
+
+No TRF4 de 1º grau (PR, RS e SC), TRF4 de 2º grau e TRF6 de 2º grau, o relatório de
+processos ativos da carteira consultada veio vazio. Isso não estabelece uma limitação
+do portal para outros perfis.

@@ -22,7 +22,7 @@ DOCUMENTS = "navbar:linkAbaDocumentos"
 TYPE = "cbTDDecoration:cbTD"
 DESCRIPTION = "ipDescDecoration:ipDesc"
 FORM = "formularioUpload"
-SUPPORTED = frozenset({"tjba-1g", "trf1-1g", "tjba-2g", "trf1-2g"})
+SUPPORTED = frozenset({"tjba-1g", "trf1-1g", "tjba-2g", "trf1-2g", "trf3-1g", "trf5-1g"})
 
 
 def _editor(html: str) -> Tag:
@@ -119,10 +119,20 @@ def pending_draft(html: str) -> PendingDraft | None:
     return PendingDraft(process_id, document_id, kind, description, _attachments(form))
 
 
+def attachment_row_pattern(portal: str) -> str:
+    return r"repeatAnexos:\d+" if portal == "trf3-1g" else r"j_id\d+:\d+"
+
+
+def petition_id_parameter(portal: str) -> str:
+    return "idProcesso" if portal == "trf5-1g" else "id"
+
+
 def petition_link(html: str, portal: str, number: str) -> str | None:
     config = portals.pje(portal)
     path = config.root + DETAIL
-    pattern = re.compile(rf"""(?:^|['"])({re.escape(path)}\?id=(\d+)&ca=[a-fA-F0-9]{{32,}}&aba=tbAnexar)(?:$|['"])""")
+    pattern = re.compile(
+        rf"""(?:^|['"])({re.escape(path)}\?{petition_id_parameter(portal)}=(\d+)&ca=[a-fA-F0-9]{{32,}}&aba=tbAnexar)(?:$|['"])"""
+    )
     body = BeautifulSoup(unescape(html), "html.parser").find(id=f"{acervo.LISTING}:tbProcessos:tb")
     if body is None:
         return None
@@ -226,7 +236,7 @@ def _open_tab(session: Any, portal: str, number: str, process_id: str | None, ta
     url = find_petition(session, portal, number)
     if not url:
         raise FilingNeedsHuman("O Acervo não confirmou a ação Peticionar para este processo.")
-    if process_id is not None and parse_qs(urlsplit(url).query).get("id") != [process_id]:
+    if process_id is not None and parse_qs(urlsplit(url).query).get(petition_id_parameter(portal)) != [process_id]:
         raise FilingNeedsHuman("O identificador do processo mudou no Acervo.")
     detail = response_html(jsf.get(session, url, label="PJe Peticionar"))
     actions = BeautifulSoup(detail, "html.parser").find_all("a", id=tab)
@@ -380,7 +390,7 @@ def _remove_fields(html: str, expected: PendingDraft, portal: str = "tjba-1g") -
     row = form.select('[id$=":preview"]')[-1]
     control = str(row["id"]).removesuffix(":preview") + ":commandLinkRemoverArquivo"
     links = row.find_all("a", id=control)
-    if len(links) != 1 or not re.fullmatch(r"j_id\d+:\d+:commandLinkRemoverArquivo", control):
+    if len(links) != 1 or not re.fullmatch(attachment_row_pattern(portal) + ":commandLinkRemoverArquivo", control):
         raise FilingNeedsHuman("O PJe não confirmou o botão individual de exclusão do anexo.")
     script = str(links[0].get("onclick", ""))
     source, container, action = jsf.a4j_submit(script)

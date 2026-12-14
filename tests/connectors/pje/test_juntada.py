@@ -292,3 +292,22 @@ def test_unvalidated_portal_and_reassigned_case_stop_before_any_action(monkeypat
     monkeypatch.setattr(j, "find_petition", lambda *args: LINK)
     with pytest.raises(FilingNeedsHuman):
         j.open_editor(None, "tjba-1g", CNJ, process_id="18")
+
+
+def test_trf5_process_parameter_is_scoped_to_the_portal():
+    page = PAGE.replace("id=17&", "idProcesso=17&")
+    assert j.petition_link(page, "trf5-1g", CNJ)
+    assert not j.petition_link(page, "trf1-1g", CNJ)
+    assert not j.petition_link(PAGE, "trf5-1g", CNJ)
+    assert not j.petition_link(page.replace("idProcesso=17", "idProcesso=18"), "trf5-1g", CNJ)
+
+
+def test_federal_removal_controls_are_scoped_to_the_portal():
+    page = PENDING.replace("j_id31:", "repeatAnexos:")
+    control = "repeatAnexos:0:commandLinkRemoverArquivo"
+    assert j._remove_fields(page, EXPECTED, "trf3-1g")[control] == control
+    assert j._remove_fields(PENDING, EXPECTED, "trf5-1g")[REMOVE] == REMOVE
+    with pytest.raises(FilingNeedsHuman):
+        j._remove_fields(page, EXPECTED, "trf5-1g")
+    with pytest.raises(FilingNeedsHuman):
+        j._remove_fields(PENDING, EXPECTED, "trf3-1g")

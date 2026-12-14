@@ -1,4 +1,4 @@
-"""TJSC pending movement. No signature, deadlines or submission to the case."""
+"""Eproc pending movement. No signature, deadlines or submission to the case."""
 
 import re
 from dataclasses import dataclass
@@ -108,7 +108,7 @@ class Preparation:
         check(
             all(
                 key in catalog.principal_types and catalog.principal_types[key].label == label
-                for key, label in (("13", "PETIÇÃO"), ("262", "Anexo"))
+                for key, label in (("13", "PETIÇÃO"), ("262", ui.ATTACHMENT_LABELS[portal]))
             )
         )
         page = Page(target, BeautifulSoup(html, "html.parser"))
@@ -185,7 +185,7 @@ class Preparation:
             fields.update(
                 {
                     f"fleArquivo_{i}": name,
-                    f"txtTipo_{i}": "PETIÇÃO" if i == 1 else "Anexo",
+                    f"txtTipo_{i}": "PETIÇÃO" if i == 1 else ui.ATTACHMENT_LABELS[self.portal],
                     f"selTipoArquivo_{i}": file.kind,
                     f"txtObservacao_{i}": file.description,
                     f"selIdSigilo_{i}": "0",

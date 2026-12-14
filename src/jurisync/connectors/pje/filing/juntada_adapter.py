@@ -207,7 +207,7 @@ def _attach(session: Any, portal: str, html: str, state: str, pdf: PDF, data: by
     _check(len(controls) == 1)
     sel = controls[0]
     prefix = str(sel["name"]).removesuffix(":tipoDoc")
-    _check(re.fullmatch(r"j_id\d+:\d+", prefix))
+    _check(re.fullmatch(ui.attachment_row_pattern(portal), prefix))
     kind = _only(
         [str(o["value"]) for o in sel.select("option[value]:not([disabled])") if o.get_text(strip=True) == pdf.label]
     )
@@ -260,7 +260,9 @@ class JsfJuntadaAdapter:
             {"peticao": JuntadaDocumentType(label)},
             {
                 "anexo": JuntadaDocumentType(
-                    "Outros documentos" if portal.startswith("tjba-") else "Documentos Diversos"
+                    "Outros documentos"
+                    if portal.startswith("tjba-")
+                    else ("Documento Comprobatório" if portal == "trf3-1g" else "Documentos Diversos")
                 )
             },
         )
@@ -313,7 +315,7 @@ class JsfSession:
         link = ui.find_petition(self.session, self.portal, self.number)
         if not link:
             return False
-        self.process = parse_qs(urlsplit(link).query)["id"][0]
+        self.process = parse_qs(urlsplit(link).query)[ui.petition_id_parameter(self.portal)][0]
         return True
 
     def _ref(self, doc: str) -> str:

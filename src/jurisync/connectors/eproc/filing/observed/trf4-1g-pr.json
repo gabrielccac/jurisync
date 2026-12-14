@@ -1,14 +1,15 @@
 {
   "portal": "trf4-1g-pr",
   "family": "eproc",
-  "source": "Inspeção autenticada no Eproc da Justiça Federal do Paraná em 10/12/2026",
+  "source": "Autuação e conferência de minuta em sessões independentes em 14/12/2026",
   "write_status": "validada",
   "observations": [
     "O Eproc filtra o contexto de autuação por localidade, rito, área, classe e assunto. As opções de classe incluem a lista inicial da tela.",
     "O preparo usa um autor pessoa física e uma entidade ré já cadastrados. Informe principal=true em ambos e copie a grafia do cadastro.",
     "Informe um valor de causa em reais e um assunto principal. Classes com etapas ou representações adicionais exigem preparo manual.",
     "Os PDFs aceitos pelo perfil são Petição Inicial e Outros, com descrição obrigatória em Outros. O Jurisync limita cada PDF a 10.000.000 bytes.",
-    "O rascunho fica nas iniciais pendentes de distribuição. A conferência reabre a inicial em outra sessão e compara o conteúdo de cada PDF."
+    "O rascunho fica nas iniciais pendentes de distribuição. A conferência reabre a inicial em outra sessão e compara o conteúdo de cada PDF.",
+    "Para o assunto 04010201 (APOSENTADORIA POR IDADE - URBANA (ART. 48/51)), use Curitiba, Juizado Especial Federal, Previdenciária, PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL e JEF Previdenciária. Autor pessoa física já cadastrado, entidade ré INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS e nenhum sigilo. A inicial fica pendente para revisão."
   ],
   "fields": [
     {
@@ -300,7 +301,7 @@
         "processo.classe"
       ],
       "status": "parcial",
-      "notes": "Uma linha selecionável como principal, no formato codigo, nome e busca. A competência precisa ser unívoca para o pedido.",
+      "notes": "Informe apenas um assunto principal. O Eproc precisa confirmar o código, o nome e a competência.",
       "repeated": true
     },
     {
@@ -498,7 +499,6 @@
     }
   ],
   "subject_help": [
-    "   O Eproc usa códigos próprios. Copie codigo, nome e busca em uma lista com um único assunto principal.",
-    "   No hospedado, a busca mostra os códigos observados. O Eproc confirma a elegibilidade durante o preparo."
+    "   Informe o código, o nome do assunto e o texto de busca. A competência deve constar na lista devolvida pelo portal."
   ]
 }

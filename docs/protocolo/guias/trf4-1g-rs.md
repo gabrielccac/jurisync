@@ -11,6 +11,7 @@ Família `eproc`. 27 campos (11 preenche e confere, 5 parcial, 11 ainda não).
 
 - A lista inicial de classes muda com a escolha dos filtros. A seleção deve ser confirmada no formulário da instalação.
 - O portal filtra a área e a classe por localidade e rito.
+- Em 14/12/2026, havia documentos preexistentes no assistente. Validação interrompida antes do upload, sem salvar a inicial.
 
 ## Processo
 

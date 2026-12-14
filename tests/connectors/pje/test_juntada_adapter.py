@@ -98,10 +98,14 @@ def test_unchanged_prefix_and_verification(monkeypatch):
         s.delete_pending(remote)
 
 
-def test_trf1_uses_its_own_document_labels():
-    adapter = a.JsfJuntadaAdapter("trf1-1g", lambda _: nullcontext(None))
+@pytest.mark.parametrize(
+    ("portal", "label"),
+    [("trf1-1g", "Documentos Diversos"), ("trf3-1g", "Documento Comprobatório"), ("trf5-1g", "Documentos Diversos")],
+)
+def test_federal_document_labels(portal, label):
+    adapter = a.JsfJuntadaAdapter(portal, lambda _: nullcontext(None))
     assert adapter.catalog.principal_types["peticao"].label == "Manifestação"
-    assert adapter.catalog.attachment_types["anexo"].label == "Documentos Diversos"
+    assert adapter.catalog.attachment_types["anexo"].label == label
 
 
 def test_duplicate_name_rejected():

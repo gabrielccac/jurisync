@@ -146,17 +146,17 @@ class EprocFilingAdapter:
             plan = plan_for(spec, self.profile)
             deleting_session = None
             with self._session() as transport:
-                if self.profile.portal == "tjsc-1g":
+                if self.profile.portal == "tjsc-1g" or self.profile.federal_request(plan.subject):
                     deleting_session = transport.session_identity()
                     if remote_draft_id in transport._pending()[1]:
                         transport.verify(remote_draft_id, plan)
                         transport.delete(remote_draft_id)
                 else:
                     transport.delete(remote_draft_id)
-            if self.profile.portal == "tjsc-1g":
+            if self.profile.portal == "tjsc-1g" or self.profile.federal_request(plan.subject):
                 with self._session() as independent:
                     if (
                         independent.session_identity() == deleting_session
                         or remote_draft_id in independent._pending()[1]
                     ):
-                        raise FilingNeedsHuman("O TJSC não confirmou a exclusão em nova sessão.")
+                        raise FilingNeedsHuman("O Eproc não confirmou a exclusão em nova sessão.")
