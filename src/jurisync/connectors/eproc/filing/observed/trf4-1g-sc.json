@@ -1,11 +1,11 @@
 {
   "portal": "trf4-1g-sc",
   "family": "eproc",
-  "source": "Leitura autenticada dos seletores de autuação do Eproc em 12/12/2026",
-  "write_status": "não validada",
+  "source": "Autuação e conferência de minuta em sessões independentes em 14/12/2026",
+  "write_status": "validada",
   "observations": [
-    "A lista inicial de classes muda com a escolha dos filtros. A seleção deve ser confirmada no formulário da instalação.",
-    "O portal filtra a área e a classe por localidade e rito."
+    "O catálogo registra opções da tela. A escrita está limitada ao recorte previdenciário abaixo.",
+    "Para o assunto 04010201 (APOSENTADORIA POR IDADE - URBANA (ART. 48/51)), use FLORIANÓPOLIS, Juizado Especial Federal, Previdenciária, PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL e JEF Previdenciária. Autor pessoa física já cadastrado, entidade ré INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS e nenhum sigilo. A inicial fica pendente para revisão."
   ],
   "fields": [
     {
@@ -297,7 +297,7 @@
         "processo.classe"
       ],
       "status": "parcial",
-      "notes": "Uma linha selecionável como principal, no formato codigo, nome e busca. A competência precisa ser unívoca para o pedido.",
+      "notes": "Informe apenas um assunto principal. O Eproc precisa confirmar o código, o nome e a competência.",
       "repeated": true
     },
     {
@@ -494,5 +494,7 @@
       "notes": "Obrigatória para OUTROS."
     }
   ],
-  "subject_help": []
+  "subject_help": [
+    "   Informe o código, o nome do assunto e o texto de busca. A competência deve constar na lista devolvida pelo portal."
+  ]
 }

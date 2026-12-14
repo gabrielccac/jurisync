@@ -400,7 +400,9 @@ class DraftSession:
 
     def classification_values(self, page: Page, labels: dict[str, str]) -> dict[str, str]:
         form = _node(page.soup, self.profile.process_form)
-        if not self.profile.dependent_classes:
+        if not self.profile.dependent_classes and not (
+            self.profile.portal == "trf4-1g-pr" and folded(labels.get("rito", "")) == "juizado especial federal"
+        ):
             return {field: _choice(form, field, labels[key]) for key, field in self.profile.classification}
         values = {
             field: _choice(form, field, labels[key])
@@ -445,13 +447,14 @@ class DraftSession:
             raise InputError("O nome do assunto não corresponde ao código que o Eproc apresentou.")
         areas = self._ajax(page, "hdnLinkAjaxBuscarCompetenciasAssunto", p.subject_areas, {"idAssuntoPrincipal": ident})
         selected = {}
-        if p.subject_area:
+        area = p.subject_area
+        if p.portal == "trf4-1g-pr" and p.federal_request(plan.subject):
+            area = "JEF Previdenciária"
+        if area:
             if not isinstance(areas, list) or _node(page.soup, "#hdnCodCompetencia").get("name") != "selCodCompetencia":
                 raise FilingNeedsHuman("O Eproc não confirmou o seletor de competência.")
             matches = [
-                str(item.get("id", ""))
-                for item in areas
-                if isinstance(item, dict) and item.get("descricao") == p.subject_area
+                str(item.get("id", "")) for item in areas if isinstance(item, dict) and item.get("descricao") == area
             ]
             if len(matches) != 1 or not matches[0].isdigit():
                 raise FilingNeedsHuman("A competência validada não está disponível de forma inequívoca.")
@@ -563,7 +566,7 @@ class DraftSession:
         p = self.profile
         page = self._current(p.documents)
         form = _node(page.soup, p.process_form)
-        if _value(form, "#hdnNumDocumentos") != "0" or not pdfs:
+        if _value(form, "#hdnNumDocumentos") != "0" or form.select_one('input[name="hdnDoc"]') or not pdfs:
             raise FilingNeedsHuman("A etapa de documentos já contém anexos ou o pedido chegou sem PDFs.")
         fields: dict[str, str] = dict(parsers.form_fields(form))
         fields.update(

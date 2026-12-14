@@ -6,15 +6,14 @@
    Use a fonte indicada na coluna Opções de cada campo.
 2. Para cada assunto, consulte a busca de assuntos do portal. Copie `codigo` e `nome` da linha selecionável
    e registre em `busca` o texto consultado. Nunca presuma o código.
-   O Eproc usa códigos próprios. Copie codigo, nome e busca em uma lista com um único assunto principal.
-   No hospedado, a busca mostra os códigos observados. O Eproc confirma a elegibilidade durante o preparo.
+   Informe o código, o nome do assunto e o texto de busca. A competência deve constar na lista devolvida pelo portal.
 3. Monte o JSON conforme o formato abaixo, com todos os campos que o caso pede.
 4. Valide o pedido offline. Corrija os problemas, confira os avisos e repita até obter `ok: true`.
 
 ## Campos do portal
 
 O catálogo gera este guia com os campos observados na tela de autuação do portal.
-O catálogo usa esta fonte do portal (Inspeção autenticada no Eproc da Justiça Federal do Paraná em 10/12/2026). A skill do escritório orienta sobre advogados e marcações usuais.
+O catálogo usa esta fonte do portal (Autuação e conferência de minuta em sessões independentes em 14/12/2026). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
 Família: `eproc`. Campos: 27 (11 preenche e confere, 5 parcial, 11 ainda não).
@@ -100,6 +99,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 - Informe um valor de causa em reais e um assunto principal. Classes com etapas ou representações adicionais exigem preparo manual.
 - Os PDFs aceitos pelo perfil são Petição Inicial e Outros, com descrição obrigatória em Outros. O Jurisync limita cada PDF a 10.000.000 bytes.
 - O rascunho fica nas iniciais pendentes de distribuição. A conferência reabre a inicial em outra sessão e compara o conteúdo de cada PDF.
+- Para o assunto 04010201 (APOSENTADORIA POR IDADE - URBANA (ART. 48/51)), use Curitiba, Juizado Especial Federal, Previdenciária, PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL e JEF Previdenciária. Autor pessoa física já cadastrado, entidade ré INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS e nenhum sigilo. A inicial fica pendente para revisão.
 
 ## Processo
 
@@ -114,7 +114,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `processo.valor_nao_aplicavel` | Não se aplica valor da causa | boolean |  |  |  | ainda não |
 | `processo.renuncia_valor` | Renúncia de valor | boolean |  | `processo.rito` |  | ainda não |
 | `processo.valor_alcada` | Valor de alçada | boolean |  | `processo.rito` |  | ainda não |
-| `processo.assuntos` | Assunto principal | lookup (lista) | sim | `processo.jurisdicao`, `processo.rito`, `processo.competencia`, `processo.classe` |  | parcial: Uma linha selecionável como principal, no formato codigo, nome e busca. A competência precisa ser unívoca para o pedido. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
+| `processo.assuntos` | Assunto principal | lookup (lista) | sim | `processo.jurisdicao`, `processo.rito`, `processo.competencia`, `processo.classe` |  | parcial: Informe apenas um assunto principal. O Eproc precisa confirmar o código, o nome e a competência. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
 
 ## Partes
 

@@ -415,3 +415,61 @@ def test_tjsc_uses_class_from_the_selected_area(sc_request):
     with pytest.raises(PortalUnavailable):
         session.classification_values(page, plan.classification)
     assert http.request.call_count == 3
+
+
+@pytest.mark.parametrize("key", ["trf4-1g-pr", "trf4-1g-sc"])
+def test_federal_jef_before_login(request_and_files, key):
+    from jurisync.connectors.eproc.filing.profile import URBAN_RETIREMENT
+    from jurisync.core.errors import InputError
+    from jurisync.core.filing.models import thaw_json
+
+    spec, files = request_and_files
+    profile = profile_for(key)
+    request = thaw_json(spec.request)
+    request["portal"] = key
+    request["processo"].update(
+        jurisdicao=profile.federal_location,
+        rito="JUIZADO ESPECIAL FEDERAL",
+        competencia="Previdenciária",
+        classe=profile.federal_class,
+        assuntos=[{"codigo": URBAN_RETIREMENT[0], "nome": URBAN_RETIREMENT[1], "busca": "Aposentadoria por idade"}],
+    )
+    request["partes"][1]["nome"] = profile.federal_entity
+    adapter = EprocFilingAdapter(key, lambda _: pytest.fail("login"), files)
+
+    def phases():
+        return adapter.phases(
+            FilingRequestSnapshot(
+                tenant=spec.tenant, user=spec.user, court="TRF4", request=request, artifacts=spec.artifacts
+            )
+        )
+
+    assert phases() == PHASES
+    for field, key_name, value in [
+        (request["processo"], "classe", "PROCEDIMENTO COMUM"),
+        (request["partes"][1], "nome", "OUTRA ENTIDADE"),
+        (request["documentos"][0], "sigilo", "Segredo de Justiça (Nível 1)"),
+        (request["processo"]["assuntos"][0], "nome", "Outra classe"),
+    ]:
+        old = field[key_name]
+        field[key_name] = value
+        with pytest.raises(InputError):
+            phases()
+        field[key_name] = old
+
+
+def test_existing_document_blocks_even_when_counter_is_zero(monkeypatch):
+    from types import SimpleNamespace
+
+    from bs4 import BeautifulSoup
+
+    session = DraftSession(profile_for("trf4-1g-rs"), None, "", "")
+    page = SimpleNamespace(
+        soup=BeautifulSoup(
+            '<form id="frmProcessoCadastro"><input id="hdnNumDocumentos" value="0"><input name="hdnDoc" value="17"></form>',
+            "html.parser",
+        )
+    )
+    monkeypatch.setattr(session, "_current", lambda _: page)
+    with pytest.raises(FilingNeedsHuman, match="já contém anexos"):
+        session.documents(((None, "teste.pdf", b"%PDF-test"),))

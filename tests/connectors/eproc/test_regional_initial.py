@@ -17,14 +17,17 @@ SECOND = ("trf4-2g", "trf6-2g")
 
 
 @pytest.mark.parametrize("key", FIRST + SECOND)
-def test_survey_profiles_are_not_write_permissions(key):
+def test_survey_profiles_require_independent_validation(key):
     catalog = catalog_of(key)
     fields = {f.id for f in catalog.fields}
     assert ("processo.rito" in fields) == (key in FIRST)
     assert ("rito" in dict(profile_for(key).classification)) == (key in FIRST)
     assert all(set(f.depends_on) <= fields for f in catalog.fields)
-    with pytest.raises(NotSupported):
-        EprocFilingAdapter(key, Mock(), Mock())
+    if key == "trf4-1g-sc":
+        assert EprocFilingAdapter(key, Mock(), Mock()).profile.portal == key
+    else:
+        with pytest.raises(NotSupported):
+            EprocFilingAdapter(key, Mock(), Mock())
 
 
 def choice_form(key):
