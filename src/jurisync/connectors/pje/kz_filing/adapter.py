@@ -31,6 +31,7 @@ from jurisync.connectors.pje.kz_filing.paths import (
     HTML,
     IDENTIFICATION,
     INITIAL,
+    LABOR_FIELDS,
     NO_TAX_ID,
     OTHER_NAME,
     PARTY,
@@ -184,7 +185,9 @@ class KzFilingAdapter:
         self.run(self.plan(spec), context)
 
     def delete_remote_draft(self, spec: StoredFilingInput, remote_draft_id: str) -> None:
-        self.plan(spec)
+        # Not ``plan``: a draft prepared before a field became required must still be deletable.
+        if spec.portal != self.api.config.key:
+            raise InputError("O protocolo é de outro portal.")
         self.delete(remote_draft_id)
 
     # -- the work ------------------------------------------------------------------------------------------------
@@ -366,6 +369,7 @@ class KzFilingAdapter:
             "numeroProcessoReferencia": None,
         }
         body, _ = self.paths.patch(body, initial)
+        self.paths.patch({}, self._labor_fields(plan))  # an unknown option stops here, before the draft exists
         context.emit_event("create_draft", "creating")
         context.reserve_remote_creation()
         draft = self.api.create(body)
@@ -533,6 +537,10 @@ class KzFilingAdapter:
             for key, value in plan.fields.get(group, {}).items()
             if key in BINDINGS and BINDINGS[key].resource == resource
         }
+
+    def _labor_fields(self, plan: KzPlan) -> dict[str, Any]:
+        fields = self._fields(plan, "processo", PROCESS)
+        return {field_id: fields[field_id] for field_id in LABOR_FIELDS if field_id in fields}
 
     def _registration_change(self, plan: KzPlan, group: str, body: dict, changed: list[str]) -> None:
         reason = plan.fields.get(group, {}).get(REGISTRATION_REASON)
@@ -1088,10 +1096,9 @@ class KzFilingAdapter:
         for field_id, value in self._initial_fields(plan).items():
             if field_id != "processo.juizo_100_digital":
                 checks[field_id] = not self.paths.patch(process, {field_id: value})[1]
-        if (activity := self._fields(plan, "processo", PROCESS).get("parte.atividade_economica")) is not None:
-            checks["parte.atividade_economica"] = not self.paths.patch(
-                process, {"parte.atividade_economica": activity}
-            )[1]
+        if labor := self._labor_fields(plan):
+            different = self.paths.patch(process, labor)[1]
+            checks.update({field_id: field_id not in different for field_id in labor})
         for group, party in (("ativo", author), ("passivo", defendant)):
             verified = self._verify_party_fields(plan, group, draft, party)
             checks.update({f"{group}.{key}": value for key, value in verified.items()})

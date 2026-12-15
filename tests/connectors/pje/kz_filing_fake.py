@@ -34,6 +34,14 @@ SUBJECTS = [
     {"id": 6033, "codigo": "14010", "descricao": "Indenização por Dano Moral", "podeAdicionarAoProcesso": True},
     {"id": 5899, "codigo": "13875", "descricao": "Adicional de Insalubridade", "podeAdicionarAoProcesso": True},
 ]
+# The activities come in groups; the screen only lets the user pick a row that groups no other.
+ACTIVITIES = [
+    {"id": 8, "nome": "Grupo Fictício"},
+    {"id": 9, "nome": "Atividade Fictícia", "pai": {"id": 8, "nome": "Grupo Fictício"}, "filhos": []},
+    {"id": 12, "nome": "Outro Grupo"},
+    {"id": 13, "nome": "Repetida", "pai": {"id": 8, "nome": "Grupo Fictício"}},
+    {"id": 14, "nome": "Repetida", "pai": {"id": 12, "nome": "Outro Grupo"}},
+]
 DRAFT_ID = 9100
 
 
@@ -61,6 +69,7 @@ class FakeKz:
     author_registered: bool = True
     auto_lawyer: bool = False  # PJe adds the logged-in lawyer by itself when the reclamante is included
     draft_requires_document_cleanup: bool = False
+    drops_labor_tab: bool = False  # the PUT answers 200 and the next read comes without processoJT
     fail: dict[str, int] = field(default_factory=dict)  # "METHOD path-regex" -> status, once
     drafts: dict[int, dict] = field(default_factory=dict)
     calls: list[tuple[str, str, Any, dict]] = field(default_factory=list)
@@ -118,7 +127,7 @@ class FakeKz:
                     "juizoDigital": body["juizoDigital"],
                     "numeroProcessoReferencia": body.get("numeroProcessoReferencia"),
                     **({"mandadoSeguranca": body["mandadoSeguranca"]} if "mandadoSeguranca" in body else {}),
-                    # TRT5's read leaves processoJT out (live run, 12/2026); the app sends it on every PUT.
+                    # TRT5's read of a new draft leaves processoJT out (live run, 12/2026); the app sends it on every PUT.
                 },
                 "subjects": [],
                 "priorities": [],
@@ -287,7 +296,7 @@ class FakeKz:
             "/estados": [{"id": 29, "sigla": "BA"}],
             "/estados/29/municipios": [{"id": 37, "nome": "Município Fictício"}],
             "/estadoscivis": [{"id": 1, "descricao": "Solteiro"}],
-            "/dominio/atividadeseconomicas": [{"id": 9, "nome": "Atividade Fictícia"}],
+            "/dominio/atividadeseconomicas": ACTIVITIES,
             "/tiposdocumentosidentificacao": [{"codTipo": "RG", "tipoDocumento": "Registro Geral"}],
         }
         if path in domains:
@@ -301,7 +310,10 @@ class FakeKz:
             draft = self.drafts[int(match.group(1))]
             rest = match.group(2) or ""
             if rest == "":
-                return Response(200, json.loads(json.dumps(draft["process"])))
+                process = json.loads(json.dumps(draft["process"]))
+                if self.drops_labor_tab:
+                    process.pop("processoJT", None)
+                return Response(200, process)
             if rest == "/partes":
                 return Response(200, draft["parties"])
             if rest == "/assuntos":

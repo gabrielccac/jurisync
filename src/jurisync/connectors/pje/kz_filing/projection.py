@@ -231,9 +231,6 @@ def plan_from_request(
         raise InputError("parte.polo: o mesmo cadastro só pode aparecer uma vez por polo.")
     process = request.processo
     wanted = values(process, "processo.", (INITIAL, PROCESS, PRIORITY, DISABILITIES))
-    wanted.update(values(defendant.fields(), "parte.", (PROCESS,)))
-    if values(author.fields(), "parte.", (PROCESS,)):
-        raise InputError("parte.atividade_economica: informe na pessoa jurídica do polo passivo.")
     if (reference := wanted.get("processo.processo_referencia")) and not PROCESS_NUMBER.fullmatch(reference):
         raise InputError("processo.processo_referencia: informe o número CNJ com a pontuação.")
     names: dict[str, str] = {}

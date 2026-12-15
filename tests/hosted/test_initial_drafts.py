@@ -563,8 +563,25 @@ class InitialDraftsTest(OfficeCase):
                 )
                 self.assertEqual(subjects["fonte"], "portal")
                 self.assertEqual([item["codigo"] for item in subjects["items"]], ["10001"])
+                api.json.side_effect = lambda path, **_: {
+                    "/estados": [{"id": 29, "sigla": "BA", "nome": "Bahia"}],
+                    "/estados/29/municipios": [{"id": 37, "nome": "Município Fictício"}],
+                    "/dominio/atividadeseconomicas": [{"id": 9, "nome": "Atividade Fictícia"}],
+                }[path]
+                for field, parents, label in (
+                    ("processo.estado", [], "Bahia"),
+                    ("processo.municipio", ["BA"], "Município Fictício"),
+                    ("processo.atividade_economica", [], "Atividade Fictícia"),
+                ):
+                    page = self.ok(
+                        send,
+                        "list_opcoes_inicial",
+                        {"portal": KZ, "campo": field, "dependencias": parents},
+                        contracts.InitialFilingOptionsPage,
+                    )
+                    self.assertEqual((page["fonte"], [item["rotulo"] for item in page["items"]]), ("portal", [label]))
         api.subjects.assert_called_once_with(1, 2)
-        self.assertEqual(self.logins, [("office-a", KZ, "office-a")] * 2)
+        self.assertEqual(self.logins, [("office-a", KZ, "office-a")] * 5)
 
     def test_vault_rotation_preserves_checkpoints_and_tenant_removal_purges_snapshot(self):
         spec = FilingRequestSnapshot(

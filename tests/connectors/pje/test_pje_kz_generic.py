@@ -7,9 +7,12 @@ from pathlib import Path
 import pytest
 
 from jurisync.connectors.pje.kz_filing import catalog, run
+from jurisync.connectors.pje.kz_filing.adapter import KzFilingAdapter
+from jurisync.connectors.pje.kz_filing.api import KzFilingApi
+from jurisync.connectors.pje.kz_filing.paths import LABOR_FIELDS, PathFields
 from jurisync.connectors.pje.kz_filing.projection import plan_from_request
 from jurisync.core.errors import InputError
-from jurisync.core.filing import FilingNeedsHuman
+from jurisync.core.filing import ArtifactRef, FilingNeedsHuman, FilingRequestSnapshot
 from tests.connectors.pje.filing_support import pdf
 from tests.connectors.pje.kz_filing_fake import (
     ADDRESS,
@@ -52,6 +55,9 @@ def request():
             "segredo_justica": True,
             "prioridades": ["Idoso"],
             "juizo_100_digital": True,
+            "estado": "BA",
+            "municipio": "Município Fictício",
+            "atividade_economica": "Atividade Fictícia",
         },
         "partes": [
             {
@@ -179,6 +185,7 @@ def test_second_degree_mandamus_checks_reference_act_and_authority(files, monkey
     mandamus = next(row for row in inventory["dominios"]["classes"] if row["sigla"] == "MSCiv")
     poles = mandamus["polos"]
     data["processo"]["assuntos"] = request()["processo"]["assuntos"][:1]
+    data["processo"]["atividade_economica"] = "Atividade Fictícia"
     if act is None:
         data["processo"].pop("tipo_ato")
     else:
@@ -398,7 +405,6 @@ def test_path_fields_merge_only_changes_and_reread_after_resume(files):
         outro_nome={"nome": "Outro Nome Fictício"},
     )
     author["endereco"]["correspondencia"] = False
-    data["partes"][1]["atividade_economica"] = "Atividade Fictícia"
     data["documentos"][1]["sigiloso"] = True
     data["processo"]["processo_referencia"] = "0000000-00.2026.5.05.0000"
     portal = FakeKz(user=AUTHOR["id"])
@@ -430,6 +436,69 @@ def test_path_fields_merge_only_changes_and_reread_after_resume(files):
     assert report["problems"] == ["ativo.parte.nome_social"]
     assert report["camposCadastroAlterados"] == result["camposCadastroAlterados"]
     assert portal.writes() == writes
+
+
+def test_labor_tab_is_written_and_reread(files):
+    portal = FakeKz()
+    result = run.run_stage("create-fill", args("create-fill", request(), files), login=lambda _: portal.session())
+    saved = portal.drafts[DRAFT_ID]["process"]["processoJT"]
+    assert saved["municipio"] == {"id": 37, "nome": "Município Fictício", "idEstado": 29}
+    assert saved["atividade"]["id"] == 9 and "filhos" not in saved["atividade"]
+    assert all(result["checks"][field] for field in LABOR_FIELDS)
+    saved["municipio"] = None
+    report = run.run_stage("verify", args("verify", request(), files), login=lambda _: portal.session())
+    assert report["problems"] == ["processo.estado", "processo.municipio"]
+
+
+def test_labor_tab_is_checked_on_the_reread_when_the_portal_drops_it(files):
+    portal = FakeKz(drops_labor_tab=True)
+    with pytest.raises(FilingNeedsHuman, match="processo.municipio"):
+        run.run_stage("create-fill", args("create-fill", request(), files), login=lambda _: portal.session())
+
+
+@pytest.mark.parametrize("field", LABOR_FIELDS)
+def test_labor_tab_is_required_before_any_login(files, field):
+    data = request()
+    del data["processo"][field.removeprefix("processo.")]
+    with pytest.raises(InputError, match=field):
+        run.run_stage("create-fill", args("create-fill", data, files), login=lambda _: pytest.fail("fez login"))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("estado", "XX"), ("municipio", "Outro Município"), ("atividade_economica", "Grupo Fictício")],
+)
+def test_labor_tab_with_an_unknown_option_creates_no_draft(files, field, value):
+    data, portal = request(), FakeKz()
+    data["processo"][field] = value
+    with pytest.raises(InputError, match=f"processo.{field}"):
+        run.run_stage("create-fill", args("create-fill", data, files), login=lambda _: portal.session())
+    assert portal.writes() == []
+
+
+def test_labor_tab_labels_are_the_ones_the_screen_offers():
+    fields = PathFields(KzFilingApi(FakeKz().session(), "trt5-1g"))
+    assert fields.labels("processo.estado") == ["BA"]
+    assert fields.labels("processo.municipio", ("BA",)) == ["Município Fictício"]
+    labels = fields.labels("processo.atividade_economica")
+    assert labels == ["Atividade Fictícia", "Grupo Fictício > Repetida", "Outro Grupo > Repetida"]
+    assert fields.expected("processo.atividade_economica", labels[2], {})["id"] == 14
+    with pytest.raises(InputError, match="ambígua"):
+        fields.expected("processo.atividade_economica", "Repetida", {})
+    with pytest.raises(InputError, match="processo.estado"):
+        fields.labels("processo.municipio")
+
+
+def test_a_draft_prepared_before_the_labor_tab_can_still_be_deleted(files):
+    portal = FakeKz()
+    run.run_stage("create-fill", args("create-fill", request(), files), login=lambda _: portal.session())
+    old = request()
+    for field in LABOR_FIELDS:
+        del old["processo"][field.removeprefix("processo.")]
+    refs = tuple(ArtifactRef(artifact_id=key * 32, sha256=key * 64, size_bytes=10, pages=1) for key in "ab")
+    spec = FilingRequestSnapshot(tenant="teste", user="teste", court="TRT5", request=old, artifacts=refs)
+    KzFilingAdapter(KzFilingApi(portal.session(), "trt5-1g")).delete_remote_draft(spec, str(DRAFT_ID))
+    assert DRAFT_ID not in portal.drafts
 
 
 def test_registration_reason_depends_on_actual_change(files):

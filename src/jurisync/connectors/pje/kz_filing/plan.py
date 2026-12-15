@@ -234,8 +234,7 @@ def check_fields(groups: Any) -> None:
         if not isinstance(fields, dict):
             raise InputError("camposKz: cada grupo deve ser um objeto.")
         for field_id, value in fields.items():
-            belongs = field_id.startswith(prefix) or (group == "processo" and field_id == "parte.atividade_economica")
-            if not belongs or field_id not in (BINDINGS.keys() | {REGISTRATION_REASON}):
+            if not field_id.startswith(prefix) or field_id not in (BINDINGS.keys() | {REGISTRATION_REASON}):
                 raise InputError("camposKz: vínculo desconhecido para o grupo.")
             binding = BINDINGS.get(field_id)
             if binding and binding.kind == "multi_choice":

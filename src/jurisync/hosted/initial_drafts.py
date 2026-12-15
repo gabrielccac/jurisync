@@ -21,6 +21,8 @@ from jurisync.connectors.pje.filing.run import filing_options, new_login
 from jurisync.connectors.pje.kz_filing import catalog as kz_catalog
 from jurisync.connectors.pje.kz_filing.adapter import MAX_DOCUMENT_BYTES, KzFilingAdapter
 from jurisync.connectors.pje.kz_filing.api import KzFilingApi
+from jurisync.connectors.pje.kz_filing.paths import BINDINGS as KZ_BINDINGS
+from jurisync.connectors.pje.kz_filing.paths import PathFields
 from jurisync.connectors.pje.server import sessions
 from jurisync.core import credentials, responses
 from jurisync.core.artifacts import Artifact, ArtifactStore
@@ -490,6 +492,12 @@ class InitialDrafts:
                 if campo == "processo.classe":
                     choices = api.classes(pick(choices, deps[0]))
             return [row["descricao"] for row in choices], "portal", ""
+        binding = KZ_BINDINGS.get(campo) if catalog.family == "pje-jt-kz" else None
+        if binding and binding.domain and not binding.domain.params:
+            if len(deps) != len(binding.depends_on):
+                raise InputError(f"Informe em dependencias: {', '.join(binding.depends_on) or 'nenhum valor'}.")
+            with self._opened(portal) as session:
+                return PathFields(KzFilingApi(session, portal)).labels(campo, deps), "portal", ""
 
         if observed := field.observed_options:
             for selection, labels in observed.by_dependency.items():

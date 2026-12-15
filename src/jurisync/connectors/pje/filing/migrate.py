@@ -188,6 +188,10 @@ def kz_request(payload: dict) -> dict[str, Any]:
     if "camposKz" not in payload:
         raise InputError("O payload do PJe-JT não registra os vínculos e as escolhas do catálogo.")
     groups = payload["camposKz"]
+    if isinstance(groups, dict) and isinstance(process_fields := groups.get("processo"), dict):
+        # The old payload kept the activity under the defendant's name.
+        renamed = {"parte.atividade_economica": "processo.atividade_economica"}
+        groups = {**groups, "processo": {renamed.get(key, key): value for key, value in process_fields.items()}}
     check_fields(groups)
     process = _rename(payload, keys)
     process["jurisdicao"] = str(process["jurisdicao"])
@@ -231,9 +235,7 @@ def kz_request(payload: dict) -> dict[str, Any]:
         parties.append(party)
     _known(groups, groups_used, "camposKz")
     for field, value in groups.get("processo", {}).items():
-        if field == "parte.atividade_economica":
-            parties[1]["atividade_economica"] = value
-        elif field == "processo.prioridade_parte" and value in groups_used - {"processo", "ativo", "passivo"}:
+        if field == "processo.prioridade_parte" and value in groups_used - {"processo", "ativo", "passivo"}:
             index = int(value.removeprefix("parte-")) + 1
             process["prioridade_parte"] = parties[index]["nome"]
         elif field.startswith("processo."):

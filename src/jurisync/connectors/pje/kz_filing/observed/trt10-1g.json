@@ -98,6 +98,27 @@
     },
     {
       "screen": "processo",
+      "control": "processoJT.estado",
+      "kind": "choice",
+      "label": "Estado",
+      "required": true
+    },
+    {
+      "screen": "processo",
+      "control": "processoJT.municipio",
+      "kind": "lookup",
+      "label": "Município",
+      "required": true
+    },
+    {
+      "screen": "processo",
+      "control": "processoJT.atividade",
+      "kind": "lookup",
+      "label": "Atividade econômica",
+      "required": true
+    },
+    {
+      "screen": "processo",
       "control": "prioridadeProcessual",
       "kind": "multi_choice",
       "label": "Prioridades processuais",
@@ -495,13 +516,6 @@
       "control": "situacao",
       "kind": "choice",
       "label": "Situação cadastral",
-      "required": false
-    },
-    {
-      "screen": "parte.pessoa_juridica",
-      "control": "atividadeEconomica",
-      "kind": "lookup",
-      "label": "Atividade econômica",
       "required": false
     },
     {
