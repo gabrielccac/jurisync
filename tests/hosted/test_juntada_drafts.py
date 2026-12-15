@@ -238,6 +238,35 @@ class JuntadaDraftsTest(OfficeCase):
             _, send = self.connect(client)
             assert self.ok(send, "list_portais", contracts.JuntadaFilingPortals) == {"portals": []}
 
+    def test_capabilities_match_both_lists_without_enabling_submission(self):
+        self.configured = ("trf5-1g", "trt10-1g", "tjsc-2g", "tjba-1g", "tjrj-eproc-1g")
+        for portal in (*self.configured, "tjba-2g"):
+            self.grant(portal=portal)
+        with TestClient(self.app_for(), base_url=BASE) as client:
+            _, send = self.connect(client)
+            lists = {}
+            for kind in ("inicial", "juntada"):
+                lists[kind] = set(self.data(self.call(send, f"protocolo_list_portais_{kind}", {}))["portals"])
+            assert lists["inicial"] - lists["juntada"] == {"trf5-1g"}
+            assert lists["juntada"] - lists["inicial"] == {"tjsc-2g"}
+            for portal in lists["inicial"] | lists["juntada"]:
+                result = self.call(send, "protocolo_get_capacidades", {"portal": portal})
+                assert not result.get("isError"), result
+                caps = self.data(result)
+                assert caps["mode"] == "draft_only"
+                assert set(caps["drafts"]) == {kind for kind, keys in lists.items() if portal in keys}
+                for kind, flow in caps["drafts"].items():
+                    assert flow["createTool"] == f"protocolo_create_{kind}"
+                    assert flow["filingTypes"] and flow["requiredSignatures"] == []
+                    assert 0 < caps["maxAttachmentBytes"] <= flow["maxAttachmentBytes"]
+            for portal, code in (
+                ("tjba-2g", "not_configured"),
+                ("tjrj-eproc-1g", "not_supported"),
+                ("trf1-1g", "not_enabled"),
+            ):
+                result = self.call(send, "protocolo_get_capacidades", {"portal": portal})
+                assert result["isError"] and f"[{code}]" in result["content"][0]["text"], result
+
     def test_default_tools_offer_only_validated_installations_with_own_catalog(self):
         self.configured = ("trt10-1g", "trt20-1g", "trt10-2g", "trt5-1g", "trt5-2g", "tst", "trt20-2g")
         for portal in self.configured:
