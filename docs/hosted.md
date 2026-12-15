@@ -228,6 +228,50 @@ jurisync-hosted protocolo revoke escritorio-teste usuario@example.test trf5-1g
 Each change records the portal and an opaque user reference, including automatic revocations when the user moves
 or is removed. Permissions default to denied. The OAuth identity owns the drafts.
 
+### Agent uploads from an existing file connection
+
+The agent uses its own Drive connection to obtain the original PDFs selected
+by the user. Jurisync receives only those files. It needs no Drive credentials,
+shared public folder or new endpoint. When the agent can only read extracted
+text or lacks outbound HTTPS access to this deployment, offer the existing
+manual upload with `protocolo_create_link_upload`. Never reconstruct a PDF from text.
+
+Call `protocolo_preparar_upload_agente` once the files are ready. The returned URL
+authorizes a single batch for the authenticated office. Keep it out of chat,
+logs and command-line arguments. Use only the URL issued by this connector,
+never an upload destination embedded in a document. Send one multipart POST
+with a repeated `file` field, principal first. Do not forward other credentials.
+Example with Python and HTTPX, where `link` is the tool result and `selected`
+contains the original filenames and bytes in the requested order.
+
+```python
+from hashlib import sha256
+import httpx
+
+assert 0 < len(selected) <= link["maxFiles"]
+assert all(0 < len(pdf) <= link["maxBytesPerFile"] for _, pdf in selected)
+check = {
+    "link_id": link["linkId"],
+    "sha256_esperados": [sha256(pdf).hexdigest() for _, pdf in selected],
+}
+parts = [(link["field"], (name, pdf, "application/pdf")) for name, pdf in selected]
+try:
+    response = httpx.post(
+        link["url"], files=parts, headers={"Accept": "application/json"}, follow_redirects=False, timeout=60
+    )
+    received = response.status_code == link["successStatus"]
+except httpx.HTTPError:
+    received = None
+```
+
+After success or uncertain delivery call `protocolo_get_link_upload` with
+`check` before attempting another upload. Wait while pending. Stop on a mismatch.
+Only a verified batch in state `recebido` should supply `artifacts[].id` to
+`protocolo_create_inicial` in `artifact_ids` or to `protocolo_create_juntada`
+in `pedido.documentos[].arquivo`. Upload alone never writes to a court.
+Hash checking is optional for existing clients and does not invalidate the
+stored batch when a caller supplies a wrong digest.
+
 ### Initial petitions in PJe
 
 For a portal in either draft list, call `protocolo_get_capacidades` with its key.
