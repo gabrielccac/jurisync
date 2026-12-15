@@ -308,6 +308,14 @@ class ImportValidationTest(unittest.TestCase):
         ):
             return setup.main([*command, "--no-login", "--register", "none"], say=self.messages.append)
 
+    def test_a3_login_names_survive_where_the_customer_folder_is_absent(self):
+        env = {"PJE_AUTH": "a3", "EPROC_AUTH": "a3", "PJE_A3_PIN": "0000"}
+
+        self.assertEqual(self.run_import(env, customer="escritorio-ficticio"), 0)
+
+        self.assertEqual(setup.read_env(self.target), env)
+        self.assertNotIn("ignoradas", "\n".join(self.messages))
+
     def test_only_portal_and_system_names_are_written(self):
         env = {
             "TJRS_1G_USERNAME": "user-1",
