@@ -375,7 +375,7 @@ class KzJuntadaSession:
                 str(self.process),
                 {**body, "idProcesso": self.process, "idDocumentoPrincipal": main["id"], "numeroOrdem": order},
             )
-            context.emit_event("documents", "document_attached", item_ref=ref.artifact_id)
+            context.emit_event("documents", "document_attached", item_ref=f"doc-{order + 1:02d}")
             context.update_items("documents", done=order + 1, total=total + 1)
             context.update_items("attachments", done=order, total=total)
 
