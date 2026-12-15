@@ -88,6 +88,14 @@ class FilingUploadLink(UploadLink):
     linkId: str
 
 
+class AgentFilingUpload(FilingUploadLink):
+    method: Literal["POST"]
+    contentType: Literal["multipart/form-data"]
+    field: Literal["file"]
+    maxBytesPerFile: int
+    successStatus: Literal[201]
+
+
 class PDFArtifactMetadata(TypedDict):
     id: str
     name: str

@@ -222,6 +222,28 @@ class JuntadaDraftsTest(OfficeCase):
                 self.fail(f"Estado esperado: {target}. Último status: {status}")
             time.sleep(0.02)
 
+    def test_agent_upload_to_juntada(self):
+        self.grant()
+        with TestClient(self.app_for({PORTAL: self.adapter}), base_url=BASE) as client:
+            _, send = self.connect(client)
+            link = TypeAdapter(contracts.AgentFilingUpload).validate_python(
+                self.data(self.call(send, "protocolo_preparar_upload_agente", {}))
+            )
+            pdf = make_pdf()
+            parts = [(link["field"], (name, pdf, "application/pdf")) for name in ("Principal.pdf", "Anexo.pdf")]
+            assert client.post(link["url"], files=parts).status_code == 201
+            result = self.call(
+                send,
+                "protocolo_get_link_upload",
+                {"link_id": link["linkId"], "sha256_esperados": [hashlib.sha256(pdf).hexdigest()] * 2},
+            )
+            status = TypeAdapter(contracts.FilingUploadStatus).validate_python(self.data(result))
+            ids = [item["id"] for item in status["artifacts"]]
+            assert self.adapter.created == 0
+            job = self.create(send, pedido(*ids))
+            self.status(send, job, "ready")
+            assert self.adapter.attached == ids
+
     def test_defaults_require_permission_and_can_be_disabled(self):
         self.configured = ("tjba-1g", "tjba-2g", "tjsc-1g", "tjsc-2g", "trf1-1g", "trf1-2g", "tjdft-1g", PORTAL)
         with TestClient(self.app_for(), base_url=BASE) as client:

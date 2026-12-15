@@ -1,0 +1,57 @@
+{
+  "properties": {
+    "contentType": {
+      "const": "multipart/form-data",
+      "title": "Contenttype",
+      "type": "string"
+    },
+    "expiresInSeconds": {
+      "title": "Expiresinseconds",
+      "type": "integer"
+    },
+    "field": {
+      "const": "file",
+      "title": "Field",
+      "type": "string"
+    },
+    "linkId": {
+      "title": "Linkid",
+      "type": "string"
+    },
+    "maxBytesPerFile": {
+      "title": "Maxbytesperfile",
+      "type": "integer"
+    },
+    "maxFiles": {
+      "title": "Maxfiles",
+      "type": "integer"
+    },
+    "method": {
+      "const": "POST",
+      "title": "Method",
+      "type": "string"
+    },
+    "successStatus": {
+      "const": 201,
+      "title": "Successstatus",
+      "type": "integer"
+    },
+    "url": {
+      "title": "Url",
+      "type": "string"
+    }
+  },
+  "required": [
+    "url",
+    "expiresInSeconds",
+    "maxFiles",
+    "linkId",
+    "method",
+    "contentType",
+    "field",
+    "maxBytesPerFile",
+    "successStatus"
+  ],
+  "title": "AgentFilingUpload",
+  "type": "object"
+}
