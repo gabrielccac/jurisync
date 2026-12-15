@@ -25,10 +25,11 @@ from jurisync import customers, portals, registry
 from jurisync.core import cnj
 from jurisync.core.artifacts import ArtifactStore
 from jurisync.core.contracts import FilingUploadLink, FilingUploadStatus
-from jurisync.core.errors import InputError, NotEnabled, NotFound, NotSupported
+from jurisync.core.errors import InputError, NotConfigured, NotEnabled, NotFound, NotSupported
 from jurisync.core.filing import (
     FilingAdapter,
     FilingAttachment,
+    FilingCapabilities,
     FilingDraft,
     FilingService,
     OpaqueId,
@@ -95,7 +96,8 @@ def create_server(
     filing = FilingService(cast(_FilingStore, store), vault, available, can_file=store.can_file)
     server = ProtocoloServer(f"jurisync-{registry.PROTOCOLO}", instructions=INSTRUCTIONS)
     initial.register(server)
-    (juntada if juntada is not None else JuntadaDrafts(initial)).register(server)
+    movements = juntada if juntada is not None else JuntadaDrafts(initial)
+    movements.register(server)
 
     def identity():
         found = caller.get()
@@ -199,21 +201,59 @@ def create_server(
                 "draftId": filing.prepare(draft, subject=subject, idempotency_key=idempotency_key, remember=remember)
             }
 
+    def limits_for(caps: FilingCapabilities) -> dict:
+        return {
+            "filingTypes": caps.filing_types,
+            "maxAttachmentBytes": caps.max_attachment_bytes,
+            "maxAttachmentPages": caps.max_attachment_pages,
+            "requiredSignatures": caps.required_signatures,
+        }
+
     @server.tool(title="Consultar capacidades de protocolo", annotations=READ_ONLY)
     def protocolo_get_capacidades(portal: str) -> dict:
-        """Read-only. Check whether the portal can receive petições and juntadas before preparing.
-
-        Cost: Local lookup.
-        Answer: Supported types, PDF limits and required signatures."""
+        """Consulte tipos e limites por PDF. Em draft_only, use os limites de cada fluxo em drafts.
+        O resumo usa o menor limite informado. null indica limite desconhecido. requiredSignatures
+        vale para a etapa oferecida. O advogado assina e protocola os rascunhos no tribunal."""
         with tool_errors(LABEL):
             tenant, subject = identity()
-            caps = adapter_for(tenant, subject, portal).capabilities
+            if portal in available:
+                return {"portal": portal, **limits_for(adapter_for(tenant, subject, portal).capabilities)}
+
+            initial_adapter = initial.adapters.get(portal)
+            movement = movements.preparations.get(portal)
+            if initial_adapter is None and movement is None:
+                raise NotSupported("O protocolo ainda não está disponível neste portal.")
+            office, subject = initial.identity()
+            require_permission(tenant, subject, portal)
+            with initial.offices.scope(office):
+                if portal not in initial.configured_portals():
+                    raise NotConfigured("O escritório não tem login configurado para este portal.")
+
+            drafts: dict[str, dict] = {}
+            if initial_adapter is not None:
+                drafts["inicial"] = {
+                    **limits_for(initial_adapter.capabilities),
+                    "optionsTool": "protocolo_get_guia_inicial",
+                    "createTool": "protocolo_create_inicial",
+                }
+            if movement is not None:
+                drafts["juntada"] = {
+                    **limits_for(movement.capabilities),
+                    "optionsTool": "protocolo_list_opcoes_juntada",
+                    "createTool": "protocolo_create_juntada",
+                }
+
+            def minimum(field: str) -> int | None:
+                return min((flow[field] for flow in drafts.values() if flow[field] is not None), default=None)
+
             return {
                 "portal": portal,
-                "filingTypes": caps.filing_types,
-                "maxAttachmentBytes": caps.max_attachment_bytes,
-                "maxAttachmentPages": caps.max_attachment_pages,
-                "requiredSignatures": caps.required_signatures,
+                "mode": "draft_only",
+                "filingTypes": sorted({kind for flow in drafts.values() for kind in flow["filingTypes"]}),
+                "maxAttachmentBytes": minimum("maxAttachmentBytes"),
+                "maxAttachmentPages": minimum("maxAttachmentPages"),
+                "requiredSignatures": sorted({sig for flow in drafts.values() for sig in flow["requiredSignatures"]}),
+                "drafts": drafts,
             }
 
     def summary(draft, *, with_names=False):
