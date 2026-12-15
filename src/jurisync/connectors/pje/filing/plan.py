@@ -191,6 +191,37 @@ class DraftPlan:
     seal: str = ""  # the reviewed snapshot's hash: the verification's fingerprint
     people: tuple[Author, ...] = ()
 
+    def check_tjmg(self) -> None:
+        address = self.author.address
+        if (
+            not self.author.cpf
+            or self.author.role != "AUTOR"
+            or address is None
+            or not address.numero
+            or address.correspondencia is not None
+            or address.uf
+            or address.cidade
+            or self.people
+            or self.attorneys
+            or len(self.bodies) != 1
+            or self.bodies[0].shown_role != "RÉU/RÉ"
+            or self.bodies[0].shown_pole != "passivo"
+        ):
+            raise InputError(
+                "TJMG: informe um AUTOR com CPF, CEP e número já cadastrados e um órgão público como RÉU/RÉ."
+            )
+        if (
+            self.classification.judicial_class != "[CÍVEL] PROCEDIMENTO COMUM CÍVEL (7)"
+            or self.classification.jurisdiction != "Belo Horizonte"
+            or self.classification.area != "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO"
+            or self.classification.reference_process is not None
+            or not self.documents
+            or self.documents[0].doc_type != "Petição Inicial"
+            or any(doc.editor or doc.doc_type != "Documento de Comprovação" for doc in self.documents[1:])
+            or self.documents[0].editor
+        ):
+            raise InputError("TJMG: confira a classificação de Belo Horizonte e os tipos de PDF no guia de iniciais.")
+
     @property
     def phases(self) -> tuple[str, ...]:
         skipped = {"characteristics"} if self.characteristics is None else set()

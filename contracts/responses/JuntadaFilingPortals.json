@@ -1,0 +1,17 @@
+{
+  "description": "Enabled portals for this lawyer's account.",
+  "properties": {
+    "portals": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Portals",
+      "type": "array"
+    }
+  },
+  "required": [
+    "portals"
+  ],
+  "title": "JuntadaFilingPortals",
+  "type": "object"
+}

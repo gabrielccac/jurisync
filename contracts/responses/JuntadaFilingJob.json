@@ -1,0 +1,19 @@
+{
+  "description": "Reference for a draft-only preparation in an existing case.",
+  "properties": {
+    "jobId": {
+      "title": "Jobid",
+      "type": "string"
+    },
+    "status": {
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "jobId",
+    "status"
+  ],
+  "title": "JuntadaFilingJob",
+  "type": "object"
+}

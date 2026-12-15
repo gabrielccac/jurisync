@@ -95,9 +95,13 @@ _PARTY_COLUMNS = (
 )
 
 
-def _party_row(form: Tag, kind: str, ident: str, name: str, cpf: str, exemption: str) -> str:
+def party_columns(profile: FilingProfile) -> tuple[str, ...]:
+    return (*_PARTY_COLUMNS, "coluna_adicionar_endereco_contato") if profile.contact_column else _PARTY_COLUMNS
+
+
+def _party_row(profile: FilingProfile, form: Tag, kind: str, ident: str, name: str, cpf: str, exemption: str) -> str:
     columns = _value(form, "#hdnArrAtributosTabelaPartesPeticialInicialKeys")
-    if json.loads(columns) != list(_PARTY_COLUMNS) or set(name) & {"±", "¥"} or not ident.isdigit():
+    if json.loads(columns) != list(party_columns(profile)) or set(name) & {"±", "¥"} or not ident.isdigit():
         raise PortalUnavailable("O Eproc apresentou um formato desconhecido para a grade de partes.")
     return "±".join(
         (
@@ -124,6 +128,7 @@ def _party_row(form: Tag, kind: str, ident: str, name: str, cpf: str, exemption:
             "null",
             "null",
             "null",
+            *(("null",) if profile.contact_column else ()),
         )
     )
 
@@ -158,6 +163,62 @@ class Page:
 class Pending:
     link: str
     row: Tag
+
+
+def upload_pdf(
+    session: Session,
+    portal: str,
+    upload_path: str,
+    page: Page,
+    sequence: int,
+    name: str,
+    pdf: bytes,
+    *,
+    number: str = "",
+) -> str:
+    pattern = r"""incrementNome:\s*'([0-9]+)'"""
+    increments = {i for script in page.soup.find_all("script") for i in re.findall(pattern, script.get_text())}
+    if len(increments) != 1:
+        raise PortalUnavailable("O Eproc não apresentou a configuração esperada do upload.")
+    root: str = portals.eproc(portal).root
+    url = require_url(
+        urljoin(page.url, upload_path),
+        hosts={portals.eproc(portal).host},
+        path=root + upload_path,
+        label="upload Eproc",
+    )
+    if urlsplit(url).query:
+        raise PortalUnavailable("O Eproc apresentou um endereço inesperado para o upload.")
+    try:
+        response = session.post(
+            url,
+            params={
+                "label": "&nbsp;Escolher arquivo",
+                "listarCompletos": "nao",
+                "campo": str(sequence),
+                "incrementNome": increments.pop(),
+                "navegador": "Netscape",
+                "numProcesso": number,
+                "qqfile": name,
+            },
+            data=pdf,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "X-Requested-With": "XMLHttpRequest",
+                "X-File-Name": quote(name),
+            },
+            allow_redirects=False,
+            impersonate=IMPERSONATE,
+            timeout=TIMEOUT,
+        )
+    except RequestException:
+        raise PortalUnavailable("O upload de PDF no Eproc foi interrompido.") from None
+    log_request("POST", url, response.status_code)
+    saved = DraftSession._json(response)
+    filename = saved.get("nome") if isinstance(saved, dict) and saved.get("success") is True else None
+    if not isinstance(filename, str) or not re.fullmatch(r"[^/\\\x00-\x1f]+\.pdf", filename, re.I):
+        raise FilingNeedsHuman("O Eproc não confirmou o armazenamento temporário do PDF.")
+    return filename
 
 
 class DraftSession:
@@ -289,11 +350,80 @@ class DraftSession:
             raise PortalUnavailable("O Eproc não abriu a etapa esperada do assistente.")
         return self.page
 
+    def _dependent_classes(self, page: Page, values: dict[str, str], area: str) -> tuple[str, Tag]:
+        """Resolve the two dependent selectors without advancing the wizard."""
+
+        def lookup(control: str, action: str, fields: dict[str, str]) -> Response:
+            url = urljoin(page.url, _value(page.soup, "#" + control))
+            query = parse_qs(urlsplit(url).query, keep_blank_values=True)
+            if query.get("acao_ajax") != [action] or any(len(v) != 1 for v in query.values()):
+                raise PortalUnavailable("O Eproc não confirmou a consulta de opções de autuação.")
+            response = client.send(
+                self.session, "POST", url, portal=self.profile.portal, actions={action}, ajax=True, data=fields
+            )
+            if response.status_code != 200:
+                raise PortalUnavailable("O Eproc não retornou as opções de autuação.")
+            return response
+
+        location = values["selLocalidadeJudicial"]
+        rite = values["selRitoProcesso"]
+        response = lookup(
+            "hdnLinkAjaxBuscarGruposCompetenciaPorRito",
+            "buscar_grupos_competencia_por_rito",
+            {"codigo_rito": rite, "codigo_localidade": location},
+        )
+        groups = self._json(response)
+        if not isinstance(groups, list):
+            raise PortalUnavailable("O Eproc não apresentou as áreas do rito.")
+        matches = [
+            str(row.get("id", ""))
+            for row in groups
+            if isinstance(row, dict) and folded(str(row.get("descricao", ""))) == folded(area)
+        ]
+        if len(matches) != 1 or not matches[0].isdigit():
+            raise InputError("Escolha uma área disponível para a localidade e o rito.")
+        result = lookup(
+            "hdnLinkAjaxClasseJudicial",
+            "montar_select_classe_judicial",
+            {
+                "strSinClasseInternaExterna": _value(page.soup, "#hdnSinClasseInternaExterna") or "null",
+                "strSinPf": "false",
+                "numIdLocalidadeJudicial": location,
+                "codRito": rite,
+                "numIdGrupoCompetencia": matches[0],
+            },
+        )
+        selectors = BeautifulSoup(client._decode(result), "html.parser").select("select")
+        if len(selectors) != 1:
+            raise PortalUnavailable("O Eproc não apresentou uma única lista de classes.")
+        return matches[0], selectors[0]
+
+    def classification_values(self, page: Page, labels: dict[str, str]) -> dict[str, str]:
+        form = _node(page.soup, self.profile.process_form)
+        if not self.profile.dependent_classes and not (
+            self.profile.portal == "trf4-1g-pr" and folded(labels.get("rito", "")) == "juizado especial federal"
+        ):
+            return {field: _choice(form, field, labels[key]) for key, field in self.profile.classification}
+        values = {
+            field: _choice(form, field, labels[key])
+            for key, field in self.profile.classification
+            if key not in ("competencia", "classe")
+        }
+        group, selector = self._dependent_classes(page, values, labels["competencia"])
+        ids = [
+            str(option["value"])
+            for option in selector.select("option[value]:not([disabled])")
+            if folded(option.get_text(" ", strip=True)) == folded(labels["classe"])
+        ]
+        if len(ids) != 1 or not ids[0].isdigit():
+            raise InputError("A classe não está disponível para a localidade, o rito e a área escolhidos.")
+        return {**values, "selIdGrupoCompetencia": group, "selIdClasseJudicial": ids[0]}
+
     def classification(self, plan: DraftPlan) -> None:
         p = self.profile
         page = self._get(self._menu(p.entry), p.entry)
         form = _node(page.soup, p.process_form)
-        values = {field: _choice(form, field, plan.classification[key]) for key, field in p.classification}
+        values = self.classification_values(page, plan.classification)
         values["txtValorCausa"] = plan.amount
         values[p.submit_classification] = _value(form, f'[name="{p.submit_classification}"]')
         self.page = self._post(page, form, p.entry, values, following=p.subjects)
@@ -316,7 +446,20 @@ class DraftSession:
         if label_norm != expected_name and not label_norm.startswith(expected_name + ","):
             raise InputError("O nome do assunto não corresponde ao código que o Eproc apresentou.")
         areas = self._ajax(page, "hdnLinkAjaxBuscarCompetenciasAssunto", p.subject_areas, {"idAssuntoPrincipal": ident})
-        if (
+        selected = {}
+        area = p.subject_area
+        if p.portal == "trf4-1g-pr" and p.federal_request(plan.subject):
+            area = "JEF Previdenciária"
+        if area:
+            if not isinstance(areas, list) or _node(page.soup, "#hdnCodCompetencia").get("name") != "selCodCompetencia":
+                raise FilingNeedsHuman("O Eproc não confirmou o seletor de competência.")
+            matches = [
+                str(item.get("id", "")) for item in areas if isinstance(item, dict) and item.get("descricao") == area
+            ]
+            if len(matches) != 1 or not matches[0].isdigit():
+                raise FilingNeedsHuman("A competência validada não está disponível de forma inequívoca.")
+            selected["selCodCompetencia"] = matches[0]
+        elif (
             not isinstance(areas, list)
             or len(areas) != 1
             or not isinstance(areas[0], dict)
@@ -325,6 +468,7 @@ class DraftSession:
             raise InputError("A competência do assunto principal exige seleção no Eproc.")
         form = _node(page.soup, p.process_form)
         values = {
+            **selected,
             p.submit_subjects: _value(form, f'[name="{p.submit_subjects}"]'),
             "hdnListaAssuntos": "±".join(
                 (ident, "Sim", f"{plan.subject} - {label}", "PROCEDIMENTO", "", plan.subject, "", "null")
@@ -384,7 +528,7 @@ class DraftSession:
         if len(found) != 1:
             raise FilingNeedsHuman("O Eproc precisa encontrar um único autor cadastrado com o nome e CPF do pedido.")
         ident, name, cpf = found[0]
-        author = _party_row(form, "PF", ident, name, cpf, "N")
+        author = _party_row(p, form, "PF", ident, name, cpf, "N")
         page = self._advance_party(searched, author, p.authors, p.defendants, selTipoPessoa="PF", txtCpfCnpj="")
         form = _node(page.soup, p.parties_form)
         if ident not in _value(form, "#hdnPessoasExistentes").split(","):
@@ -395,7 +539,7 @@ class DraftSession:
         )
         if not isinstance(exemption, dict) or exemption.get("strSinIsentaCustas") not in ("S", "N"):
             raise PortalUnavailable("O Eproc não confirmou os dados da entidade ré.")
-        row = _party_row(form, "ENT", entity, plan.defendant_name, "", str(exemption["strSinIsentaCustas"]))
+        row = _party_row(p, form, "ENT", entity, plan.defendant_name, "", str(exemption["strSinIsentaCustas"]))
         self.page = self._advance_party(
             page,
             row,
@@ -407,50 +551,7 @@ class DraftSession:
         )
 
     def _upload(self, page: Page, sequence: int, name: str, pdf: bytes) -> str:
-        p = self.profile
-        pattern = r"""incrementNome:\s*'([0-9]+)'"""
-        increments = {i for script in page.soup.find_all("script") for i in re.findall(pattern, script.get_text())}
-        if len(increments) != 1:
-            raise PortalUnavailable("O Eproc não apresentou a configuração esperada do upload.")
-        root: str = portals.eproc(p.portal).root
-        url = require_url(
-            urljoin(page.url, p.upload_path),
-            hosts={self.host},
-            path=root + p.upload_path,
-            label="upload de inicial Eproc",
-        )
-        if urlsplit(url).query:
-            raise PortalUnavailable("O Eproc apresentou um endereço inesperado para o upload.")
-        try:
-            response = self.session.post(
-                url,
-                params={
-                    "label": "&nbsp;Escolher arquivo",
-                    "listarCompletos": "nao",
-                    "campo": str(sequence),
-                    "incrementNome": increments.pop(),
-                    "navegador": "Netscape",
-                    "numProcesso": "",
-                    "qqfile": name,
-                },
-                data=pdf,
-                headers={
-                    "Content-Type": "application/octet-stream",
-                    "X-Requested-With": "XMLHttpRequest",
-                    "X-File-Name": quote(name),
-                },
-                allow_redirects=False,
-                impersonate=IMPERSONATE,
-                timeout=TIMEOUT,
-            )
-        except RequestException:
-            raise PortalUnavailable("O upload de PDF no Eproc foi interrompido.") from None
-        log_request("POST", url, response.status_code)
-        saved = self._json(response)
-        filename = saved.get("nome") if isinstance(saved, dict) and saved.get("success") is True else None
-        if not isinstance(filename, str) or not re.fullmatch(r"[^/\\\x00-\x1f]+\.pdf", filename, re.I):
-            raise FilingNeedsHuman("O Eproc não confirmou o armazenamento temporário do PDF.")
-        return filename
+        return upload_pdf(self.session, self.profile.portal, self.profile.upload_path, page, sequence, name, pdf)
 
     @staticmethod
     def _json(response: Response) -> object:
@@ -465,7 +566,7 @@ class DraftSession:
         p = self.profile
         page = self._current(p.documents)
         form = _node(page.soup, p.process_form)
-        if _value(form, "#hdnNumDocumentos") != "0" or not pdfs:
+        if _value(form, "#hdnNumDocumentos") != "0" or form.select_one('input[name="hdnDoc"]') or not pdfs:
             raise FilingNeedsHuman("A etapa de documentos já contém anexos ou o pedido chegou sem PDFs.")
         fields: dict[str, str] = dict(parsers.form_fields(form))
         fields.update(
@@ -480,6 +581,16 @@ class DraftSession:
             hdnArquivosEnviados="".join(f"_{i};" for i in range(1, len(pdfs) + 1)),
         )
         types = dict(p.document_types)
+        if p.portal == "tjsc-1g":
+            action = "buscar_tipos_docs_possiveis"
+            response = self._request("POST", _script_url(page, action, ajax=True), action, {}, ajax=True)
+            available = self._json(response)
+            if (
+                response.status_code != 200
+                or not isinstance(available, dict)
+                or any(available.get(code) != name for name, code in types.items())
+            ):
+                raise FilingNeedsHuman("O TJSC não confirmou os tipos de documento da inicial.")
         for i, (document, name, data) in enumerate(pdfs, 1):
             kind = types.get(document.kind.upper())
             if kind is None:
@@ -695,10 +806,14 @@ class DraftSession:
             following=p.authors,
         )
         form = _node(page.soup, p.parties_form)
+        if p.contact_column and json.loads(_value(form, "#hdnArrAtributosTabelaPartesPeticialInicialKeys")) != list(
+            party_columns(p)
+        ):
+            raise FilingNeedsHuman("O Eproc alterou a grade de partes da inicial.")
         author_row = _persisted_party(page, form)
         author = author_row.split("±")
         if (
-            len(author) != len(_PARTY_COLUMNS)
+            len(author) != len(party_columns(p))
             or (author[1], author[4], author[7]) != ("PF", "A", "Sim")
             or folded(author[2]) != folded(plan.author_name)
             or re.sub(r"\D", "", author[3]) != plan.author_cpf
@@ -708,10 +823,14 @@ class DraftSession:
             page, form, p.authors, {"hdnPartes": author_row, "acao_retorno": p.defendants}, following=p.defendants
         )
         form = _node(page.soup, p.parties_form)
+        if p.contact_column and json.loads(_value(form, "#hdnArrAtributosTabelaPartesPeticialInicialKeys")) != list(
+            party_columns(p)
+        ):
+            raise FilingNeedsHuman("O Eproc alterou a grade de partes da inicial.")
         defendant_row = _persisted_party(page, form)
         defendant = defendant_row.split("±")
         if (
-            len(defendant) != len(_PARTY_COLUMNS)
+            len(defendant) != len(party_columns(p))
             or (defendant[1], defendant[4], defendant[7]) != ("ENT", "R", "Sim")
             or folded(defendant[2]) != folded(plan.defendant_name)
         ):

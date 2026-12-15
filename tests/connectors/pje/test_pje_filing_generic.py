@@ -954,3 +954,37 @@ def test_the_segredo_motivo_is_required_only_with_segredo():
     assert any("segredo_justica_motivo" in problem for problem in check_request(catalog, request))
     request["processo"]["segredo_justica_motivo"] = "Lei 5.869/73 Art.155 I - Exigência do interesse público."
     assert check_request(catalog, request) == []
+
+
+def test_tjmg_requires_existing_address_and_exact_pdf_type_before_creation():
+    data = _request(portal="tjmg-pje-1g")
+    data["processo"] = {
+        "materia": "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO",
+        "jurisdicao": "Belo Horizonte",
+        "classe": "[CÍVEL] PROCEDIMENTO COMUM CÍVEL (7)",
+        "assuntos": [
+            {
+                "codigo": "10009",
+                "busca": "Recurso Administrativo",
+                "nome": "Inquérito / Processo / Recurso Administrativo",
+            }
+        ],
+        "valor_causa": "100,00",
+        "justica_gratuita": False,
+        "tutela_liminar": False,
+    }
+    author, body = data["partes"][:2]
+    data["partes"] = [author, body]
+    del author["representantes"], author["endereco"]["complemento"]
+    body["papel"] = "RÉU/RÉ"
+    data["documentos"][0]["tipo"] = "Petição Inicial"
+    data["documentos"][1]["tipo"] = "Documento de Comprovação"
+    plan = plan_from_request(data)
+    assert plan.bodies[0].shown_role == "RÉU/RÉ"
+    data["documentos"][0]["tipo"] = "PETIÇÃO INICIAL"
+    with pytest.raises(InputError):
+        plan_from_request(data)
+    data["documentos"][0]["tipo"] = "Petição Inicial"
+    del author["endereco"]
+    with pytest.raises(InputError):
+        plan_from_request(data)

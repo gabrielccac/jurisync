@@ -1326,6 +1326,7 @@ def build_catalog(portal: str) -> PortalCatalog:
             )
         )
     write_status = data.get("estado_da_escrita", "validada")
+    subject_example = "Recurso Administrativo" if portal == "tjmg-pje-1g" else "Aposentadoria por Idade"
     return PortalCatalog(
         portal=portal,
         family=FAMILY,
@@ -1348,10 +1349,10 @@ def build_catalog(portal: str) -> PortalCatalog:
         ),
         subject_help=(
             "   Use um rascunho já vinculado da mesma classificação. No MCP, chame `pje_search_filing_subjects` com",
-            f'   `portal: "{portal}"`, `runId` e `search: "Aposentadoria por Idade"`. O terminal oferece a mesma consulta.',
+            f'   `portal: "{portal}"`, `runId` e `search: "{subject_example}"`. O terminal oferece a mesma consulta.',
             "",
             "   ```sh",
-            f'   {OPTIONS_COMMAND} options --portal {portal} --run DIR --assunto "Aposentadoria por Idade"',
+            f'   {OPTIONS_COMMAND} options --portal {portal} --run DIR --assunto "{subject_example}"',
             "   ```",
             "",
             "   Confira o `caminho` e siga `next` no MCP ou avance com `--page 2` no terminal. O portal omite os",

@@ -8,11 +8,20 @@ from time import monotonic
 from curl_cffi.requests import Session
 from curl_cffi.requests.exceptions import RequestException
 
+from jurisync.connectors.eproc.filing.catalog import catalog_of
 from jurisync.connectors.eproc.filing.client import DraftSession
 from jurisync.connectors.eproc.filing.plan import Document, DraftPlan, plan_for
 from jurisync.connectors.eproc.filing.profile import profile_for
 from jurisync.core.artifacts import ArtifactStore
-from jurisync.core.errors import InputError, JurisyncError, NotFound, PortalError, PortalUnavailable, login_step
+from jurisync.core.errors import (
+    InputError,
+    JurisyncError,
+    NotFound,
+    NotSupported,
+    PortalError,
+    PortalUnavailable,
+    login_step,
+)
 from jurisync.core.filing import FilingCapabilities, FilingNeedsHuman, FilingRejected, PreparationContext
 from jurisync.core.filing.models import StoredFilingInput
 from jurisync.core.session_pool import LoginFailed, SessionBusy, SessionExpired, login_reason
@@ -43,6 +52,8 @@ def _translated() -> Iterator[None]:
 class EprocFilingAdapter:
     def __init__(self, portal: str, fresh_sessions: FreshSession, files: ArtifactStore) -> None:
         self.profile = profile_for(portal)
+        if problem := catalog_of(portal).write_problem():
+            raise NotSupported(problem)
         self._fresh_sessions = fresh_sessions
         self._files = files
         self.capabilities = FilingCapabilities(
@@ -132,6 +143,20 @@ class EprocFilingAdapter:
 
     def delete_remote_draft(self, spec: StoredFilingInput, remote_draft_id: str) -> None:
         with _translated():
-            plan_for(spec, self.profile)
+            plan = plan_for(spec, self.profile)
+            deleting_session = None
             with self._session() as transport:
-                transport.delete(remote_draft_id)
+                if self.profile.portal == "tjsc-1g" or self.profile.federal_request(plan.subject):
+                    deleting_session = transport.session_identity()
+                    if remote_draft_id in transport._pending()[1]:
+                        transport.verify(remote_draft_id, plan)
+                        transport.delete(remote_draft_id)
+                else:
+                    transport.delete(remote_draft_id)
+            if self.profile.portal == "tjsc-1g" or self.profile.federal_request(plan.subject):
+                with self._session() as independent:
+                    if (
+                        independent.session_identity() == deleting_session
+                        or remote_draft_id in independent._pending()[1]
+                    ):
+                        raise FilingNeedsHuman("O Eproc não confirmou a exclusão em nova sessão.")

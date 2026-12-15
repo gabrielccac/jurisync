@@ -175,6 +175,29 @@ class InitialFilingStatus(InitialFilingJob):
     nextAction: InitialFilingAction
 
 
+class JuntadaFilingOption(TypedDict):
+    campo: Literal["tipo", "documentos.principal", "documentos.anexo"]
+    codigo: str
+    rotulo: str
+    aceitaSigilo: NotRequired[bool]
+
+
+class JuntadaFilingOptionsPage(Listing[JuntadaFilingOption]):
+    portal: str
+
+
+class JuntadaFilingPortals(InitialFilingPortals):
+    """Enabled portals for this lawyer's account."""
+
+
+class JuntadaFilingJob(InitialFilingJob):
+    """Reference for a draft-only preparation in an existing case."""
+
+
+class JuntadaFilingStatus(InitialFilingStatus):
+    """Checkpoints and events for a draft-only preparation in an existing case."""
+
+
 class JuridiqRead(TypedDict, total=False):
     """A projected record, page, or a resumable slice of an oversized JSON answer."""
 

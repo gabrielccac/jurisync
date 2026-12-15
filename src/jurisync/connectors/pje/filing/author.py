@@ -185,7 +185,12 @@ class AuthorStep:
                 raise RuntimeError("PJe returned the author without a required detail")
         html = t.submit(t.update_url, detail_fields, jsf.field(soup, "enderecoUsuario_shifted", tag="table"), read=True)
         chosen = None
-        if author.address is not None and inline:
+        if t.portal.key == "tjmg-pje-1g":
+            if author.address is None:
+                raise InputError("Informe o endereço cadastrado do autor no TJMG.")
+            # The selection response contains only the grid. Keep the original form inputs.
+            self._select(html, address_rows(html, author.address), author.address)
+        elif author.address is not None and inline:
             try:
                 html, chosen = self._address_before_insert(html, detail_fields, author.address)
             except RuntimeError as error:
@@ -495,6 +500,10 @@ class AuthorStep:
                 raise
             html, fields, update_action = self._editor(draft, author, self.parties.panel(draft, fresh_view=True))
         rows = address_rows(html, address)
+        if self.t.portal.key == "tjmg-pje-1g":
+            if len(rows) != 1 or not rows[0][1]:
+                raise Inconclusive("O TJMG não confirmou o endereço já cadastrado do autor.")
+            return False
         if len(rows) == 1 and rows[0][1]:
             if all(value is None for value in (address.uf, address.cidade, address.correspondencia)):
                 return False

@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<!-- Projeção do formulário e dos fragmentos Ajax de tipo e formato. -->
+<form id="formularioUpload" method="post" action="/pje/Processo/ConsultaProcesso/Detalhe/listProcessoCompletoAdvogado.seam">
+<label for="cbTDDecoration:cbTD">Tipo de documento *</label>
+<label for="ipDescDecoration:ipDesc">Descrição</label>
+<label for="ipNroDecoration:ipNro">Número (opcional)</label>
+<label for="sigDPCBDecoration:sigDPCB">Sigiloso</label>
+<label for="raTipoDocPrincipal:0">Arquivo PDF</label>
+<label for="raTipoDocPrincipal:1">Editor de texto</label>
+<select id="cbTDDecoration:cbTD" name="cbTDDecoration:cbTD">
+  <option value="org.jboss.seam.ui.NoSelectionConverter.noSelectionValue" selected>Selecione</option>
+  <option value="0">ALEGAÇÕES FINAIS</option>
+  <option value="1">Agravo em Recurso Especial</option>
+  <option value="2">Alegações Finais</option>
+  <option value="3">Apelação</option>
+  <option value="4">CERTIDÃO DE DIGITALIZAÇÃO DE PROCESSO COM RECURSO PENDENTE DE TRIBUNAIS SUPERIORES</option>
+  <option value="5">Certidão de Divida Ativa</option>
+  <option value="6">Comunicações</option>
+  <option value="7">Conclusão</option>
+  <option value="8">Contestação</option>
+  <option value="9">Contestação</option>
+  <option value="10">Contra-razões</option>
+  <option value="11">Cumprimento de Sentença contra a Fazenda Pública</option>
+  <option value="12">Cumprimento de Sentença de Obrigação de Prestar Alimentos</option>
+  <option value="13">Descumprimento de Liminar</option>
+  <option value="14">Embargos Infringentes</option>
+  <option value="15">Embargos Infringentes na Execução Fiscal</option>
+  <option value="16">Embargos Parciais à Ação Monitória</option>
+  <option value="17">Embargos de Declaração</option>
+  <option value="18">Embargos à Ação Monitória</option>
+  <option value="19">Esclarecimentos de Fato</option>
+  <option value="20">Execução / Cumprimento de Sentença</option>
+  <option value="21">Guias de Recolhimento/ Deposito/ Custas</option>
+  <option value="22">Impugnação ao Cumprimento de Sentença</option>
+  <option value="23">Impugnação aos Embargos</option>
+  <option value="24">Incidente de Desconsideração de Personalidade Jurídica</option>
+  <option value="25">Incidente de Impedimento Cível</option>
+  <option value="26">Incidente de Suspeição Cível</option>
+  <option value="27">Informação de pagamento</option>
+  <option value="28">Informação de parcelamento</option>
+  <option value="29">Informações Geográficas</option>
+  <option value="30">Laudo de DNA</option>
+  <option value="31">Ofício</option>
+  <option value="32">Ofício - Descumprimento de Medida Protetiva (Lei Maria da Penha)</option>
+  <option value="33">Ofício Precatório</option>
+  <option value="34">Ofício RPV</option>
+  <option value="35">Outros documentos</option>
+  <option value="36">Outros documentos</option>
+  <option value="37">Pedido de Desistência da Ação</option>
+  <option value="38">Pedido de Homologação de Acordo</option>
+  <option value="39">Pedido de extinção por prescrição</option>
+  <option value="40">Pedido de prosseguimento da execução</option>
+  <option value="41">Pedido de suspensão</option>
+  <option value="42">Pedido de suspensão ou extinção pelo executado</option>
+  <option value="43">Pedido de utilização renajud</option>
+  <option value="44">Pedido de utilização sisbajud</option>
+  <option value="45">Petição</option>
+  <option value="46">Procuração</option>
+  <option value="47">Recurso Inominado</option>
+  <option value="48">Recurso Interno - Agravo Interno</option>
+  <option value="49">Recurso Interno - Agravo Regimental</option>
+  <option value="50">Recurso Interno - Embargos de Declaração</option>
+  <option value="51">Renúncia de Mandato</option>
+  <option value="52">Réplica</option>
+  <option value="53">Substabelecimento</option>
+  <option value="54">Tutela Antecipada Antecedente</option>
+  <option value="55">Tutela Cautelar Antecedente</option>
+</select>
+<input id="ipDescDecoration:ipDesc" type="text" name="ipDescDecoration:ipDesc" maxlength="255">
+<input id="ipNroDecoration:ipNro" type="text" name="ipNroDecoration:ipNro" maxlength="255">
+<input id="sigDPCBDecoration:sigDPCB" type="checkbox" name="sigDPCBDecoration:sigDPCB">
+<input type="radio" name="raTipoDocPrincipal" id="raTipoDocPrincipal:0" value="PDF">
+<input type="radio" name="raTipoDocPrincipal" id="raTipoDocPrincipal:1" value="HTML" checked>
+<div id="dvUploadPDF">
+<p>Somente arquivo PDF com tamanho máximo de 10.0 MB</p>
+<input id="uploadDocumentoPrincipalDecoration:uploadDocumentoPrincipal:file" name="uploadDocumentoPrincipalDecoration:uploadDocumentoPrincipal:file" type="file">
+</div>
+<div id="dvEditorHTML">
+<textarea id="docPrincipalEditorTextArea" name="docPrincipalEditorTextArea"></textarea>
+<input id="j_id763" name="j_id763" type="button" value="Salvar">
+</div>
+</form>

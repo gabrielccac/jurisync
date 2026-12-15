@@ -53,6 +53,7 @@ from jurisync.core.filing.models import (
     FilingRequestSnapshot,
     FilingSnapshotMismatch,
     Fingerprint,
+    JuntadaRequestSnapshot,
     LegacyFilingSnapshot,
     Owner,
     PreparationCancelled,
@@ -643,8 +644,8 @@ class LocalFilingStore:
 
     def create_or_get_job(self, spec: FilingInput, *, idempotency_key: str, clock: Clock | None = None) -> FilingJob:
         """Queue the spec once per office and key. Reusing a key for other content, portal or kind is refused."""
-        if not isinstance(spec, (FilingDraft, FilingRequestSnapshot)):
-            raise InputError("Use um snapshot de pedido para criar um protocolo inicial.")
+        if not isinstance(spec, (FilingDraft, FilingRequestSnapshot, JuntadaRequestSnapshot)):
+            raise InputError("Use um snapshot de pedido para criar um protocolo.")
         if not idempotency_key:
             raise InputError("Informe a chave de idempotência.")
         key = self._key_digest(spec.tenant, idempotency_key)
@@ -712,17 +713,21 @@ class LocalFilingStore:
             raise NotFound("Protocolo não encontrado.")
         try:
             payload = self._unprotect(tenant, job_id, "snapshot", row["payload_json"])
+            data = json.loads(payload)
+            if not isinstance(data, dict):
+                raise ValueError("snapshot inválido")
             if row["kind"] == "inicial":
-                data = json.loads(payload)
-                if not isinstance(data, dict):
-                    raise ValueError("snapshot inválido")
                 spec = (
                     FilingRequestSnapshot.model_validate_json(payload)
                     if "version" in data
                     else LegacyFilingSnapshot(data=data)
                 )
             else:
-                spec = FilingDraft.model_validate_json(payload)
+                spec = (
+                    JuntadaRequestSnapshot.model_validate_json(payload)
+                    if "version" in data
+                    else FilingDraft.model_validate_json(payload)
+                )
             found = (spec.draft_hash, spec.tenant, actor_ref(tenant, spec.user), spec.portal)
         except (KeyError, ValueError, TypeError):
             raise FilingSnapshotMismatch("Não foi possível ler o snapshot salvo do protocolo.") from None
