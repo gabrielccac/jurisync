@@ -182,6 +182,45 @@ class InitialDraftsTest(OfficeCase):
             time.sleep(0.02)
         self.fail(f"Estado esperado: {target}. Último status: {status}")
 
+    def test_agent_upload_checks_original_bytes_before_initial_preparation(self):
+        from io import BytesIO
+
+        from pypdf import PdfWriter
+
+        with TestClient(self.app, base_url=BASE) as client:
+            _, send = self.connect(client)
+            self.refuse(send, "preparar_upload_agente", {}, "not_enabled")
+            self.grant()
+            link = self.ok(send, "preparar_upload_agente", {}, contracts.AgentFilingUpload)
+            pdf = make_pdf()
+            other = BytesIO()
+            writer = PdfWriter()
+            writer.add_blank_page(width=200, height=200)
+            writer.write(other)
+            sources = [pdf, other.getvalue()]
+            hashes = [sha256(source).hexdigest() for source in sources]
+            assert hashes[0] != hashes[1]
+            args = {"link_id": link["linkId"], "sha256_esperados": hashes}
+            assert self.ok(send, "get_link_upload", args, contracts.FilingUploadStatus)["status"] == "pendente"
+            parts = [(link["field"], (f"teste-{i}.pdf", data, "application/pdf")) for i, data in enumerate(sources)]
+            response = client.request(
+                link["method"], link["url"], files=parts, headers={"Accept": "application/json"}, follow_redirects=False
+            )
+            assert response.status_code == link["successStatus"]
+            assert client.post(link["url"], files=parts).status_code == 404
+            for wrong in (hashes[::-1], hashes[:1], ["0" * 64, hashes[1]]):
+                message = self.refuse(send, "get_link_upload", {**args, "sha256_esperados": wrong}, "invalid_input")
+                assert all(value not in message for value in hashes)
+            status = self.ok(send, "get_link_upload", args, contracts.FilingUploadStatus)
+            ids = [item["id"] for item in status["artifacts"]]
+            job = self.ok(
+                send,
+                "create_inicial",
+                {"pedido": pedido(), "artifact_ids": ids, "idempotency_key": KEY},
+                contracts.InitialFilingJob,
+            )
+            self.wait_for_status(send, job["jobId"], "ready")
+
     def test_browser_upload_in_order_starts_initial_preparation(self):
         self.grant()
         pdf = make_pdf()
