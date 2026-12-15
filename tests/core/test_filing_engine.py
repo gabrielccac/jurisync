@@ -444,10 +444,11 @@ def test_events_page_by_sequence_and_refuse_anything_but_fixed_vocabularies(stor
         {"error_code": "fulana_silva"},
         {"error_code": "https://portal.example/x"},
     ):
-        with pytest.raises(InputError, match="opacas"):
+        with pytest.raises(InputError, match="opacas") as refused:
             store.append_event(
                 "office-a", job_id, token, **{"phase": "upload_documents", "code": "document_attached", **bad}
             )
+        assert issue_from(refused.value).code == "unexpected"  # our defect: never "fix the data and start over"
     assert len(store.events("office-a", job_id, limit=100)) == 7
 
 

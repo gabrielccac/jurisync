@@ -10,6 +10,7 @@ from jurisync.connectors.pje.filing import juntada_adapter as a
 from jurisync.core.errors import InputError
 from jurisync.core.filing.models import (
     ArtifactRef,
+    FilingEvent,
     FilingNeedsHuman,
     JuntadaDocument,
     JuntadaRequest,
@@ -91,6 +92,10 @@ def test_unchanged_prefix_and_verification(monkeypatch):
     s.verify(remote, ctx)
     attach.assert_called_once()
     ctx.emit_event.assert_called_with("verify", "hash_unverifiable")
+    attached = [call for call in ctx.emit_event.call_args_list if call.args[1] == "document_attached"]
+    assert [call.kwargs for call in attached] == [{"item_ref": "doc-02"}]
+    for call in ctx.emit_event.call_args_list:  # as the hosted store validates them
+        FilingEvent(seq=1, at="2026-01-01T00:00:00Z", phase=call.args[0], code=call.args[1], **call.kwargs)
     with pytest.raises(FilingNeedsHuman):
         s.verify(s._ref("102"), ctx)
     rows.append(attachment)

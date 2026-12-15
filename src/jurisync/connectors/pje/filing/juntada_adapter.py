@@ -381,7 +381,7 @@ class JsfSession:
             pdf = self.attachments[count]
             context.heartbeat()
             _attach(self.session, self.portal, html, state, pdf, self._bytes(pdf))
-            context.emit_event("documents", "document_attached", item_ref=pdf.ref.artifact_id)
+            context.emit_event("documents", "document_attached", item_ref=f"doc-{count + 2:02d}")
             pending, html, state = self._checked(remote_id)
             _check(len(pending.attachments) == count + 1)
 

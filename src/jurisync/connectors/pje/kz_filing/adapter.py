@@ -234,8 +234,9 @@ class KzFilingAdapter:
         if isinstance(context, CheckpointContext):
             context.checkpoint["camposCadastroAlterados"] = sorted(self._audit)
             context.save()
-        for field_id in changed:
-            context.emit_event("parties", "field_set", item_ref=field_id)
+            # Only the local timeline takes field ids: the hosted job's events accept opaque references alone.
+            for field_id in changed:
+                context.emit_event("parties", "field_set", item_ref=field_id)
 
     def routing(self, plan: KzPlan) -> Routing:
         if self._routing is None:

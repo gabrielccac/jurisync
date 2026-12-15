@@ -64,6 +64,8 @@ from jurisync.core.filing.models import (
 
 Clock = Callable[[], float]
 # Events kept per job; older ones are dropped. The audit keeps every transition.
+# The adapter's own defect, never the request's: the job must not tell the agent to fix its data and start over.
+_BAD_EVENT = "Evento de protocolo inválido: use códigos e referências opacas."
 MAX_EVENTS_PER_JOB = 500
 MAX_EVENT_PAGE = 100
 # The audit actor of what the store does on its own (the recovery of an expired lease, evidence of a late result).
@@ -498,7 +500,7 @@ class LocalFilingStore:
                 error_code=error_code,
             )
         except ValidationError:
-            raise InputError("Evento de protocolo inválido: use códigos e referências opacas.") from None
+            raise InputError(_BAD_EVENT, code="unexpected") from None
         db.execute(
             "insert into filing_events (job_id, seq, at, phase, code, item_ref, status, duration_ms, error_code) "
             "values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1010,7 +1012,7 @@ class LocalFilingStore:
             row = self._fenced(db, tenant, job_id, token, now, ("queued", "creating_remote", "preparing"))
             progress = json.loads(row["progress_json"])
             if phase not in progress.get("phases", ()):
-                raise InputError("Evento de protocolo inválido: use códigos e referências opacas.")
+                raise InputError(_BAD_EVENT, code="unexpected")
             seq = self._event(
                 db,
                 job_id,
