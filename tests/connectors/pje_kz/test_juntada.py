@@ -12,7 +12,7 @@ from jurisync.connectors.pje.kz_filing.juntada import KzJuntadaAdapter, KzJuntad
 from jurisync.core.artifacts import ArtifactStore
 from jurisync.core.errors import InputError, PortalError, PortalUnavailable
 from jurisync.core.filing.juntada import FilingDeleteUncertain, FilingOutsidePortfolio, JuntadaPreparation
-from jurisync.core.filing.models import FilingNeedsHuman, JuntadaRequestSnapshot
+from jurisync.core.filing.models import FilingEvent, FilingNeedsHuman, JuntadaRequestSnapshot
 from tests.connectors.pje.filing_support import TENANT, pdf, stored
 from tests.connectors.pje.kz_filing_fake import LAWYER_ID, Response, _token
 
@@ -134,6 +134,7 @@ class Checkpoint:
         self.remote_draft_id = None
         self.phases = {}
         self.events = []
+        self.refs = []
 
     def reserve_remote_creation(self):
         assert self.remote_draft_id is None
@@ -148,7 +149,10 @@ class Checkpoint:
         self.phases[phase] = fingerprint
 
     def emit_event(self, phase, code, **kwargs):
+        # The hosted store validates every event; an invalid reference fails the job after the upload.
+        FilingEvent(seq=len(self.events) + 1, at="2026-01-01T00:00:00Z", phase=phase, code=code, **kwargs)
         self.events.append((phase, code))
+        self.refs.append(kwargs.get("item_ref"))
 
     def update_items(self, *args, **kwargs):
         pass
@@ -196,6 +200,13 @@ def test_prepare_resume_and_delete(scenario):
     preparation.delete_remote_draft(spec, checkpoint.remote_draft_id)
     assert portal.writes[-1] == ("DELETE", REMOVE)
     assert portal.main is None
+
+
+def test_each_attachment_is_reported_by_its_opaque_position(scenario):
+    _, _, preparation, spec = scenario
+    checkpoint = Checkpoint()
+    preparation.prepare(spec, checkpoint)
+    assert [ref for ref in checkpoint.refs if ref] == ["doc-02", "doc-03"]
 
 
 def test_foreign_draft_is_preserved(scenario):
