@@ -230,6 +230,13 @@ or is removed. Permissions default to denied. The OAuth identity owns the drafts
 
 ### Initial petitions in PJe
 
+For a portal in either draft list, call `protocolo_get_capacidades` with its key.
+When `mode` is `draft_only`, check `drafts.inicial` and `drafts.juntada` for the
+available workflows, their PDF limits and the tools for options and creation.
+The summary uses the smallest known limit per field. A null limit is unknown.
+An empty `requiredSignatures` applies to preparing the draft only. The lawyer
+still reviews, signs and files in the portal.
+
 1. Call `protocolo_list_portais_inicial` for the portals available to this user. The server intersects the JSF
    writing profiles and PJe-JT inventories with validated writing, the office's logins configured in the vault,
    and the user's portal grants. A portal outside that intersection fails before any portal request.

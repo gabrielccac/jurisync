@@ -559,7 +559,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Read-only. Check whether the portal can receive petições and juntadas before preparing.\n\n        Cost: Local lookup.\n        Answer: Supported types, PDF limits and required signatures.",
+      "description": "Consulte tipos e limites por PDF. Em draft_only, use os limites de cada fluxo em drafts.\n        O resumo usa o menor limite informado. null indica limite desconhecido. requiredSignatures\n        vale para a etapa oferecida. O advogado assina e protocola os rascunhos no tribunal.",
       "inputSchema": {
         "properties": {
           "portal": {
