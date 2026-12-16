@@ -55,8 +55,8 @@ def probe_state(status: int | None) -> str:
     """``status`` is the HTTP status of the portal's address, None when it did not answer."""
     if status is None or status >= 500:
         return DOWN
-    # A WAF answers 403/429 to an address it does not like; the login may still go through (or not).
-    return REFUSING if status in (403, 429) else UP
+    # A WAF answers 403/429 (TRT1: 430) to an address it does not like; the login may still go through (or not).
+    return REFUSING if status in (403, 429, 430) else UP
 
 
 def entries(config: portals.Portal) -> list[str]:
@@ -216,8 +216,10 @@ class Monitor:
 
     @contextlib.asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
-        """Record logins, keep the refused ones in the store and watch the portals while the app runs."""
+        """Record logins, keep the refused ones and the paced court hosts' state in the store and watch the portals
+        while the app runs."""
         async with contextlib.AsyncExitStack() as stack:
+            stack.enter_context(access.stored_throttle(self.store))
             if self.vault is not None:
                 stack.enter_context(access.stored_refusals(self.store, self.vault))
             async with self._running():

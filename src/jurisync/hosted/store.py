@@ -187,6 +187,20 @@ create table if not exists login_refusal_accounts (
     secrets text not null default '[]',
     primary key (tenant, account)
 );
+-- The court hosts the server paces (core.throttle), shared by every office: no request goes to ``host`` before
+-- ``until``; ``status`` is the HTTP status of the block that started it, 0 when the operator set it.
+create table if not exists portal_cooldowns (
+    host text primary key,
+    until real not null,
+    since real not null,
+    status integer not null
+);
+-- One row per request sent to a paced host, kept for an hour: its hourly budget.
+create table if not exists portal_requests (
+    host text not null,
+    at real not null
+);
+create index if not exists portal_requests_by_host on portal_requests (host, at);
 create table if not exists filing_jobs (
     id text primary key,
     tenant text not null,
@@ -2017,6 +2031,34 @@ class Store:
         self._run(
             "update login_refusal_accounts set account = ? where tenant = ? and account = ?", current, tenant, previous
         )
+
+    # Paced court hosts (``core.throttle``; ``access.StoredThrottle``)
+
+    def portal_cooldown(self, host: str) -> dict[str, Any] | None:
+        rows = self._read("select * from portal_cooldowns where host = ?", host)
+        return dict(rows[0]) if rows else None
+
+    def save_portal_cooldown(self, host: str, until: float, since: float, status: int) -> None:
+        self._run(
+            "insert into portal_cooldowns (host, until, since, status) values (?, ?, ?, ?) on conflict(host) do update "
+            "set until = excluded.until, since = excluded.since, status = excluded.status",
+            host,
+            until,
+            since,
+            status,
+        )
+
+    def clear_portal_cooldown(self, host: str) -> None:
+        self._run("delete from portal_cooldowns where host = ?", host)
+
+    def record_portal_request(self, host: str, at: float) -> None:
+        with self.transaction():
+            self._db.execute("insert into portal_requests (host, at) values (?, ?)", (host, at))
+            self._db.execute("delete from portal_requests where host = ? and at < ?", (host, at - 2 * 3600))
+
+    def portal_requests(self, host: str, since: float) -> list[float]:
+        rows = self._read("select at from portal_requests where host = ? and at > ? order by at", host, since)
+        return [row["at"] for row in rows]
 
     def forget_check(self, tenant: str, portal: str) -> None:
         self._run("delete from portal_checks where tenant = ? and portal = ?", tenant, portal)

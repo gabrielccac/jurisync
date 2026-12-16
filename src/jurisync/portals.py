@@ -16,8 +16,9 @@ import functools
 import re
 from dataclasses import dataclass, field
 
-from jurisync.core import certificate, cnj, credentials, login_refusals
+from jurisync.core import certificate, cnj, credentials, login_refusals, throttle
 from jurisync.core.keycloak import PDPJ_SSO_HOST
+from jurisync.core.throttle import Throttle
 
 # The variables of a portal are <PREFIX>_<FIELD>, with PREFIX the key in upper case and "-" as "_" (trf1-1g ->
 # TRF1_1G). Earlier prefixes stay in legacy_env_prefixes and are still read. Exceptions, each with its reason:
@@ -45,6 +46,15 @@ LOGIN_PATHS = {
 }
 
 
+# Court hosts the whole process paces (``core.throttle``), by host: the block is of the server's one address, so every
+# office and every portal on the host (TRT1's 1G and 2G) share one turn, one hourly budget and one cooldown. TRT1's WAF
+# blocked the server for days (HTTP 430) after one office's 1,341 requests in an hour (99 in its busiest minute, 4 at
+# once), and a second block may last indefinitely.
+THROTTLES = {
+    "pje.trt1.jus.br": Throttle(min_interval=1.0, hourly_budget=300, cooldown_hours=72),
+}
+
+
 @dataclass(frozen=True)
 class Portal:
     key: str  # unique within its system: "trf1-1g", "trf4-1g-sc"
@@ -68,6 +78,11 @@ class Portal:
     login_path: str = ""  # Projudi: the page that starts the login when the flavor's default entry is not it
     flavor: str = ""  # Projudi/e-SAJ generation (adapter), Eproc "infra-captcha" (TJTO): "tjgo-servlet" | "legacy-keycloak" | "legacy-local" | "cnj-servlet" | "kz" (PJe-JT REST) | "pje1x" (PJe 1.x)
     impersonate: str = ""  # curl_cffi profile override; "" keeps the global default (see core.http.IMPERSONATE)
+
+    @property
+    def throttle(self) -> Throttle | None:
+        """How the process paces requests to this portal's host (``THROTTLES``), or None."""
+        return THROTTLES.get(self.host)
 
     @property
     def pje1x(self):
@@ -726,3 +741,13 @@ def _narrow(tool, name, choices, field):
 # budget to the account at the SSO when portals share one.
 login_refusals.credential_names = login_names
 login_refusals.account_of = login_account
+
+
+def _configure_throttles():
+    """Every request of the process to a host in ``THROTTLES`` is paced, named by the court that host serves."""
+    for host, settings in THROTTLES.items():
+        names = dict.fromkeys(portal.tribunal for portal in PORTALS.values() if portal.host == host)
+        throttle.configure(host, settings, "/".join(names) or host)
+
+
+_configure_throttles()

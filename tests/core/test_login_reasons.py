@@ -59,6 +59,16 @@ def test_a_gateway_error_during_a_login_is_the_portal_down(status):
     assert login_reason(caught.value) == "portal_unavailable"
 
 
+@pytest.mark.parametrize("status", [429, 430])
+def test_too_many_requests_during_a_login_is_the_portal_unavailable(status):
+    with pytest.raises(
+        LoginFailed, match=rf"TJXX PJe is blocking this server for too many requests \(HTTP {status}\)"
+    ) as caught:
+        session_pool.require_up(SimpleNamespace(status_code=status), "TJXX PJe")
+    assert not isinstance(caught.value, LoginRejected)
+    assert login_reason(caught.value) == "portal_unavailable"
+
+
 @pytest.mark.parametrize("status", [200, 302, 400, 401, 403, 404, 500])
 def test_other_answers_are_left_to_the_connector(status):
     session_pool.require_up(SimpleNamespace(status_code=status), "TJXX eproc")

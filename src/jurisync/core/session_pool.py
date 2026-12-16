@@ -132,11 +132,20 @@ EXPLANATIONS = {
 
 
 GATEWAY_ERRORS = (502, 503, 504)
+# Too many requests: 429, and 430 on courts that answer their own block page (TRT1). The portal turned this server
+# away for a while: not a refusal of the account, not a changed login flow.
+RATE_LIMITED = (429, 430)
 
 
 def require_up(response: object, name: str) -> None:
-    """HTTP 502, 503 or 504 at a step of a login is the portal (or its SSO) down: not a refusal, not a changed flow."""
+    """HTTP 502, 503 or 504 at a step of a login is the portal (or its SSO) down, and 429/430 the portal blocking
+    this server for too many requests: not a refusal, not a changed flow."""
     status = getattr(response, "status_code", None)
+    if status in RATE_LIMITED:
+        raise LoginFailed(
+            f"{name} is blocking this server for too many requests (HTTP {status}); try again later",
+            reason="portal_unavailable",
+        )
     if status in GATEWAY_ERRORS:
         raise LoginFailed(f"{name} is unavailable (HTTP {status}); try again later", reason="portal_unavailable")
 

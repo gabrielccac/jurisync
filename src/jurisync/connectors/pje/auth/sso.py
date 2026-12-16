@@ -21,7 +21,7 @@ from jurisync.core.keycloak import (
     login_form_id,
 )
 from jurisync.core.redaction import url_shape
-from jurisync.core.session_pool import LoginFailed, LoginRejected
+from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 from jurisync.core.totp import fresh_code
 
 log = logging.getLogger(__name__)
@@ -79,6 +79,7 @@ def _sso_page(session, app_url):
     if response.status_code in REDIRECTS:
         return get_with_log(session, urljoin(response.url, response.headers["Location"]))
     if response.status_code != 200:
+        require_up(response, "PJe login page")
         raise RuntimeError(f"Initial PJe page did not redirect (HTTP {response.status_code})")
     response = get_with_log(session, urljoin(app_url, "authenticateSSO.seam"))
     for _ in range(6):

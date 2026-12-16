@@ -35,6 +35,23 @@ def test_redirecting_login_page_keeps_the_trf1_path():
     assert session.get.call_count == 2
 
 
+@pytest.mark.parametrize("status", [429, 430, 502, 503, 504])
+def test_blocked_or_down_login_page_is_portal_unavailable(status):
+    """A TRT answering its block page (430) or a gateway error is the portal unavailable, not a changed flow."""
+    session = Mock()
+    session.get.return_value = page(status, "https://pje.trt1.jus.br/primeirograu/login.seam")
+    with pytest.raises(LoginFailed) as raised:
+        sso._sso_page(session, "https://pje.trt1.jus.br/primeirograu/login.seam")
+    assert raised.value.reason == "portal_unavailable"
+
+
+def test_other_answer_of_the_login_page_stays_unexpected():
+    session = Mock()
+    session.get.return_value = page(404, "https://pje.trt1.jus.br/primeirograu/login.seam")
+    with pytest.raises(RuntimeError, match="did not redirect"):
+        sso._sso_page(session, "https://pje.trt1.jus.br/primeirograu/login.seam")
+
+
 def test_login_form_accepts_the_keycloak_form_id():
     html = '<form id="kc-form-login" action="/auth/realms/pje/login-actions/authenticate?x=1"></form>'
     url = sso.form_action(
