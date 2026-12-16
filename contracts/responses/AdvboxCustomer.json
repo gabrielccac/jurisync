@@ -57,7 +57,7 @@
       "type": "object"
     }
   },
-  "description": "A customer (pessoa) as ADVBOX's form holds it; a CPF in ``identification`` is masked.",
+  "description": "A customer (pessoa) as ADVBOX's form holds it; ``identification`` is the whole CPF or CNPJ.",
   "properties": {
     "birthdate": {
       "anyOf": [

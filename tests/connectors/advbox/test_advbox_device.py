@@ -278,6 +278,7 @@ class ElicitationTest(DeviceCase):
         result = self.call("advbox_get_session", answers=[CODE])
         self.assertFalse(result.is_error, self.text(result))
         self.assertTrue(result.structured_content["authenticated"])
+        self.assertEqual(result.structured_content["email"], ENV["ADVBOX_EMAIL"])
         self.assertEqual(len(self.prompts), 1)
         self.assertIn("enviou um código para j***@dominio.com", self.prompts[0])
         self.assertIn("advbox_session", self.cache.read_text(encoding="utf-8"))

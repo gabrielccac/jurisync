@@ -22,7 +22,6 @@ from jurisync.connectors.advbox.session import require_writes
 from jurisync.connectors.advbox.toolkit import _sliced
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain, refusal
 from jurisync.core.errors import InputError, NotFound, PortalError
-from jurisync.core.redaction import mask_cpf
 from jurisync.core.responses import iso
 
 MIN_TERM_CHARS = 3  # a shorter term makes ADVBOX answer every person and lawsuit it has (no cap, no paging)
@@ -66,7 +65,7 @@ def _customer_row(row):
         "kind": "customer",
         "customerId": str(row["id"]) if row.get("id") else _found_id(row.get("link"), "customers"),
         "name": _text(row.get("name")) or None,
-        "taxId": mask_cpf(_text(row.get("identification")) or None),
+        "taxId": _text(row.get("identification")) or None,
         "createdAt": iso(row.get("created_at")),
     }
 
@@ -182,7 +181,7 @@ class AdvboxRecords:
         return {
             "success": True,
             "mode": "tax_id",
-            "taxId": mask_cpf(shown),
+            "taxId": shown,
             "exists": bool(customer_id),
             "customerId": customer_id,
         }

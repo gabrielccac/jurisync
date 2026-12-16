@@ -1,7 +1,6 @@
 """The new ADVBOX tools as an agent calls them: arguments in, the shared response shapes out (validated with
 TypeAdapter against ``core/contracts.py``), the answer budget, paging and the write guards."""
 
-import json
 import os
 import unittest
 from unittest import mock
@@ -56,7 +55,7 @@ class ToolCase(unittest.TestCase):
 
 
 class ReadToolsTest(ToolCase):
-    def test_get_customer_matches_the_contract_and_masks_the_cpf(self):
+    def test_get_customer_matches_the_contract_and_keeps_the_cpf_whole(self):
         self.pages[f"/customers/{CID}/edit"] = samples.customer_form()
         self.pages[f"/search/lawsuits/{CID}"] = samples.customer_lawsuits()
         answer = tool("advbox_get_customer")(customerId=CID)
@@ -64,8 +63,7 @@ class ReadToolsTest(ToolCase):
         valid(AdvboxCustomer, answer["customer"])
         for row in answer["lawsuits"]:
             valid(AdvboxCustomerLawsuit, row)
-        self.assertEqual(answer["customer"]["identification"], "123.***.***-09")
-        self.assertNotIn("123.456.789-09", json.dumps(answer))
+        self.assertEqual(answer["customer"]["identification"], "123.456.789-09")
 
     def test_get_lawsuit_matches_the_contract(self):
         self.pages[f"/lawsuits/{LID}/edit"] = samples.lawsuit_form()

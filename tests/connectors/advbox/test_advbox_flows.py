@@ -54,11 +54,11 @@ class FlowCase(unittest.TestCase):
 
 
 class GetCustomerTest(FlowCase):
-    def test_the_customer_comes_with_its_lawsuits_and_a_masked_cpf(self):
+    def test_the_customer_comes_with_its_lawsuits_and_its_whole_cpf(self):
         self.pages[f"/customers/{CID}/edit"] = samples.customer_form()
         self.pages[f"/search/lawsuits/{CID}"] = samples.customer_lawsuits()
         result = self.client.get_customer(CID)
-        self.assertEqual(result["customer"]["identification"], "123.***.***-09")
+        self.assertEqual(result["customer"]["identification"], "123.456.789-09")
         self.assertEqual(result["customer"]["name"], "MARIA FICTICIA")
         self.assertEqual([item["lawsuitId"] for item in result["lawsuits"]], [LID])
 
@@ -86,10 +86,10 @@ class CreateCustomerTest(FlowCase):
         self.client.list_customers = mock.Mock(return_value={"records": []})
         self.answers["/customers"] = json.dumps({"url": "x", "message": "Cadastrado"})
 
-    def test_a_dry_run_sends_nothing_and_masks_the_cpf(self):
+    def test_a_dry_run_sends_nothing_and_shows_the_whole_cpf(self):
         result = self.client.create_customer(self.FIELDS, dry_run=True)
         self.assertEqual(self.writes(), [])
-        self.assertEqual(result["body"]["identification"], "123.***.***-09")
+        self.assertEqual(result["body"]["identification"], "123.456.789-09")
         self.assertEqual((result["body"]["customers_origins_id"], result["body"]["country"]), ("22", "BRASIL"))
 
     def test_the_new_customer_is_found_by_listing_before_and_after(self):
@@ -164,7 +164,7 @@ class UpdateCustomerTest(FlowCase):
         )
         self.assertEqual(result["changed"], ["notes"])
         self.assertEqual(result["customer"]["notes"], "NOVA NOTA")
-        self.assertEqual(result["customer"]["identification"], "123.***.***-09")
+        self.assertEqual(result["customer"]["identification"], "123.456.789-09")
 
     def test_a_form_that_reads_back_unchanged_is_not_confirmed(self):
         self.pages[f"/customers/{CID}/edit"] = samples.customer_form(CID)  # still the old note
