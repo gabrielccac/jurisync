@@ -119,19 +119,34 @@ def same_endpoint(response_url: str | None, expected_url: str) -> bool:
     return (actual.scheme, actual.netloc, actual.path) == ("https", expected.netloc, expected.path)
 
 
+class ServerLogHandler(logging.StreamHandler):
+    """The one stderr handler of a server (``enable_request_logging``), so a second call replaces it."""
+
+
 def enable_request_logging(structured: bool = False) -> None:
     """Show request progress on stderr (CLIs and MCP servers; stdout stays clean): JSON lines with the call for a server
-    (``structured``), the bare message for a CLI (``core.logs``)."""
+    (``structured``), the bare message for a CLI (``core.logs``).
+
+    A server logs every logger through the root, once: the MCP SDK's own lines (the error text an agent got) join the
+    call's JSON, and the SDK's Rich handler, which repeated each line as wrapped terminal text, is taken off."""
     import sys
 
     from jurisync.core import logs
 
-    handler = logging.StreamHandler(sys.stderr)
+    handler = (ServerLogHandler if structured else logging.StreamHandler)(sys.stderr)
     handler.setFormatter(logs.formatter(structured))
     logger = logging.getLogger("jurisync")
-    if not logger.handlers:
-        logger.addHandler(handler)
     logger.setLevel(logging.INFO)
+    if not structured:
+        if not logger.handlers:
+            logger.addHandler(handler)
+        return
+    root = logging.getLogger()
+    for existing in root.handlers[:]:
+        if isinstance(existing, ServerLogHandler) or type(existing).__name__ == "RichHandler":
+            root.removeHandler(existing)
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
 
 
 def log_request(method: str, url: str, status: int | None) -> None:

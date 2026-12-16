@@ -661,7 +661,59 @@ def calls(args: argparse.Namespace, say: Callable[[str], None]) -> None:
             result = (
                 "ok" if row["ok"] else f"erro {row['error']}" + (f" [{row['error_code']}]" if row["error_code"] else "")
             )
-            say(f"{moment}  {row['user'] or '-'}  {row['tool']}  {result}  {row['duration_ms']} ms")
+            say(
+                f"{moment}  {row['call_id'] or '-'}  {row['user'] or '-'}  {row['tool']}  {row['portal'] or '-'}  "
+                f"{result}  {row['duration_ms']} ms" + (f"  {row['message']}" if row["message"] else "")
+            )
+
+
+JOURNAL_UNIT = "jurisync-hosted"
+
+
+def call_trace(args: argparse.Namespace, say: Callable[[str], None]) -> None:
+    """One call for an agent to investigate, as JSON lines: its row of the calls table (``{"chamada": ...}``, null
+    for a call older than the ``call_id`` column), then every log line of the service with that ``call``."""
+    with open_store() as store:
+        row = store.call(args.call_id)
+    say(json.dumps({"chamada": row}, ensure_ascii=False))
+    if row is None:
+        since, until = time.time() - 7 * 86400, time.time()
+    else:
+        since, until = row["at"] - row["duration_ms"] / 1000 - 60, row["at"] + 60
+    lines = journal_lines(args.unit, since, until)
+    if lines is None:
+        say(
+            json.dumps(
+                {"aviso": "journalctl indisponível: leia o log do serviço e filtre por call"}, ensure_ascii=False
+            )
+        )
+        return
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("call") == args.call_id:
+            say(line)
+
+
+def journal_lines(unit: str, since: float, until: float) -> list[str] | None:
+    """The service's log lines in a time window, from the system journal (the VPS) or else this user's (a service
+    run with ``systemctl --user``); None without journalctl."""
+    import subprocess
+
+    found: list[str] = []
+    for scope in (["--user"], []) if os.geteuid() != 0 else ([], ["--user"]):
+        command = ["journalctl", *scope, "-u", unit, "-o", "cat", "--no-pager"]
+        command += ["--since", f"@{int(since)}", "--until", f"@{int(until) + 1}"]
+        try:
+            done = subprocess.run(command, capture_output=True, text=True, timeout=60, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        found = done.stdout.splitlines()
+        if found:
+            break
+    return found
 
 
 def require_existing(store: Store, tenant_id: str) -> Tenant:
@@ -824,6 +876,12 @@ def main(
     calls_parser.add_argument("tenant")
     calls_parser.add_argument("--limit", type=int, default=30)
 
+    call_parser = commands.add_parser(
+        "call", help="uma chamada para investigar: a linha da tabela e todo o log dela, em JSON (o ref dos erros)"
+    )
+    call_parser.add_argument("call_id", help="o call dos logs, que é o ref dos erros (c-1a2b3c4d)")
+    call_parser.add_argument("--unit", default=JOURNAL_UNIT, help="unidade systemd do serviço")
+
     user = commands.add_parser("user", help="usuários que entram pelo OAuth").add_subparsers(
         dest="action", required=True
     )
@@ -980,6 +1038,8 @@ def main(
         history(args, say)
     elif args.command == "calls":
         calls(args, say)
+    elif args.command == "call":
+        call_trace(args, say)
     elif args.command == "provision" and args.action == "export":
         if args.customers_dir:
             os.environ["JURISYNC_CUSTOMERS_DIR"] = str(Path(args.customers_dir).expanduser().resolve())

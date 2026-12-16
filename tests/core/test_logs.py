@@ -112,6 +112,40 @@ class CallLinesTest(unittest.TestCase):
         self.assertEqual(last["error_code"], "unexpected")
 
 
+class ServerHandlerTest(unittest.TestCase):
+    def setUp(self):
+        root = logging.getLogger()
+        saved = root.handlers[:], root.level, logging.getLogger("jurisync").handlers[:]
+        self.addCleanup(self.restore, *saved)
+
+    @staticmethod
+    def restore(handlers, level, jurisync_handlers):
+        root = logging.getLogger()
+        root.handlers[:] = handlers
+        root.setLevel(level)
+        logging.getLogger("jurisync").handlers[:] = jurisync_handlers
+
+    def test_a_server_writes_each_line_once_as_json_even_after_the_sdk_set_up_rich(self):
+        from rich.logging import RichHandler
+
+        from jurisync.core.http import ServerLogHandler, enable_request_logging
+
+        root = logging.getLogger()
+        root.addHandler(RichHandler())
+        with mock.patch.dict(os.environ, {"JURISYNC_LOG_FORMAT": ""}):
+            enable_request_logging(structured=True)
+            enable_request_logging(structured=True)
+        self.assertFalse(any(isinstance(handler, RichHandler) for handler in root.handlers))
+        ours = [handler for handler in root.handlers if isinstance(handler, ServerLogHandler)]
+        self.assertEqual(len(ours), 1)
+        self.assertFalse(logging.getLogger("jurisync").handlers)
+        stream = io.StringIO()
+        ours[0].setStream(stream)
+        logging.getLogger("mcp.server").info("Tool failed: processo 0001234-56.2024.8.25.0001 não encontrado")
+        (line,) = stream.getvalue().splitlines()
+        self.assertEqual(json.loads(line)["message"], "Tool failed: processo [processo] não encontrado")
+
+
 class FormatTest(unittest.TestCase):
     def test_servers_log_json_and_clis_text_unless_the_environment_says(self):
         with mock.patch.dict(os.environ, {"JURISYNC_LOG_FORMAT": ""}):
