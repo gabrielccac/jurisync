@@ -177,26 +177,38 @@ class TasksMixin:
         staged = self.stage_files(list(attachments))
         if staged:
             body["file[]"] = [item["code"] for item in staged]
-        try:
-            created = {**self._send_task(body, staged, "created"), "staged": staged}
-        except UnconfirmedWriteError:
-            recovered = self._recover_creation(body, before, dedupe_key if marker else "")
-            if not recovered:
-                raise
-            created = {
-                "postId": recovered,
-                "created": True,
-                "staged": staged,
-                "confirmedByRead": True,
-                "warnings": ["Task found after an uncertain response. Do not recreate it. Check any attachments."],
-            }
+        created = self._send_and_find(body, staged, "created", before, dedupe_key if marker else "")
         if marker:
             created.update(duplicate=False, dedupeMarker=marker)
         return created
 
+    def _send_and_find(self, body, staged, action, before, key=""):
+        """Send the task once. When ADVBOX gives no ID, find the task by reading; the POST is never repeated."""
+        try:
+            created = self._send_task(body, staged, action)
+        except UnconfirmedWriteError:
+            found = self._recover_creation(body, before, key)
+            if not found:
+                raise
+            created = {"created": True}
+        else:
+            if created["postId"]:
+                return {**created, "staged": staged}
+            found = self._recover_creation(body, before, key)
+        result = {**created, "postId": found, "staged": staged, "confirmedByRead": bool(found)}
+        if found:
+            result["warnings"] = ["Task found by reading it back. Do not send it again. Check any attachments."]
+        else:
+            note = (
+                f"ADVBOX saved the request but did not give the task's ID: the task was {action}. Do NOT send it "
+                "again or create another; find its new postId with advbox_search_tasks or advbox_get_lawsuit_history."
+            )
+            result["warnings"] = [note]
+        return result
+
     def _candidate_ids(self, body):
         """One complete, narrowly filtered page. A failed or partial read proves nothing."""
-        if not body["date"]:
+        if not body.get("date"):
             return None
         try:
             result = self.search_tasks(
@@ -362,12 +374,15 @@ class TasksMixin:
         require_writes()
         with self._exclusive():
             _, body = self._edit_body(post_id, changes, expect_comments=expect_comments, remove_files=remove_files)
+            before = self._candidate_ids(body)
             staged = self.stage_files(list(attachments))
             if staged:
                 body["file[]"] = [str(item["code"]) for item in staged]
-            created = self._send_task(body, staged, f"replaced (task {post_id} would then no longer exist)")
+            created = self._send_and_find(body, staged, f"replaced (task {post_id} would then no longer exist)", before)
             removed, errors = [], []
-            if remove_files:
+            if remove_files and not created["postId"]:
+                errors = [{"name": name, "error": "the replacement's ID is unknown"} for name in remove_files]
+            elif remove_files:
                 try:
                     codes = {item["name"]: item["code"] for item in self.read_task_form(created["postId"])["files"]}
                 except Exception as error:  # noqa: BLE001 - the replacement exists: report, never raise
@@ -385,7 +400,7 @@ class TasksMixin:
                         except Exception as error:  # noqa: BLE001 - same: the new post ID must reach the caller
                             errors.append({"name": name, "error": _plain(error) or type(error).__name__})
         raw = created["raw"] if isinstance(created.get("raw"), dict) else {}
-        warnings = []
+        warnings = list(created.get("warnings") or [])
         if errors:
             warnings.append(
                 f"The task was replaced (new postId {created['postId']}), but {len(errors)} attachment(s) were not "
@@ -396,6 +411,7 @@ class TasksMixin:
             "replacedPostId": str((raw.get("kanban") or {}).get("remove") or post_id),
             "message": re.sub(r"<[^>]+>", "", str(raw.get("message") or "")).strip(),
             "staged": staged,
+            "confirmedByRead": bool(created.get("confirmedByRead")),
             "removedFiles": removed,
             "removeErrors": errors,
             "warnings": warnings,

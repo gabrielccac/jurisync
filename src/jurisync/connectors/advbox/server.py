@@ -1037,7 +1037,7 @@ def create_server(*, hosted: bool = False):
         @server.tool(
             name="advbox_upload_link",
             title="Create a link to upload local files",
-            description="Give the user this one-use link (30 min) to choose files on their computer. Then pass the savedAs names to advbox_upload_files.",
+            description="Give the user this one-use link (30 min) to choose files on their computer. No base64, nothing goes through the chat. Then pass the savedAs names to advbox_create_task/advbox_update_task (attachmentFiles) or advbox_upload_files.",
             annotations=WRITE,
         )
         def upload_link(
@@ -1086,15 +1086,21 @@ def create_server(*, hosted: bool = False):
         return write(run, dryRun)
 
     whole_file = " Attach the complete file; never shorten a PDF to fit an inline attachment." + (
-        " File on the user's computer → advbox_upload_link, then its savedAs names in attachmentFiles."
+        " File on the user's computer, any size → advbox_upload_link → user opens the link and chooses the file → "
+        "savedAs names in attachmentFiles. Never base64 for it."
         if hosted
         else ""
+    )
+    inline_files = (
+        "Base64, only for a tiny file you generated; otherwise advbox_upload_link + attachmentFiles."
+        if hosted
+        else "Inline base64 files; max 5 with attachmentFiles."
     )
 
     @server.tool(
         name="advbox_create_task",
         title="Create ADVBOX task",
-        description="Create a task on a lawsuit (date, hour, deadline, local, important/urgent, agenda, end date/hour). Attachments: base64 or savedAs names (attachmentFiles), max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. Pass a stable one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false."
+        description="Create a task on a lawsuit (date, hour, deadline, local, important/urgent, agenda, end date/hour). Attachments: savedAs names (attachmentFiles) or base64, max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. Pass a stable one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false."
         + whole_file,
         annotations=WRITE,
     )
@@ -1135,7 +1141,7 @@ def create_server(*, hosted: bool = False):
             list[Attachment],
             Field(
                 max_length=MAX_ATTACHMENTS,
-                description="Inline base64 files; max 5 with attachmentFiles.",
+                description=inline_files,
             ),
         ] = [],
         attachmentFiles: Annotated[
@@ -1219,7 +1225,7 @@ def create_server(*, hosted: bool = False):
             list[Attachment],
             Field(
                 max_length=MAX_ATTACHMENTS,
-                description="Inline base64 files; max 5 with attachmentFiles.",
+                description=inline_files,
             ),
         ] = [],
         attachmentFiles: Annotated[

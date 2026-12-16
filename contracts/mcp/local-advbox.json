@@ -587,7 +587,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Create a task on a lawsuit (date, hour, deadline, local, important/urgent, agenda, end date/hour). Attachments: base64 or savedAs names (attachmentFiles), max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. Pass a stable one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false. Attach the complete file; never shorten a PDF to fit an inline attachment.",
+      "description": "Create a task on a lawsuit (date, hour, deadline, local, important/urgent, agenda, end date/hour). Attachments: savedAs names (attachmentFiles) or base64, max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. Pass a stable one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false. Attach the complete file; never shorten a PDF to fit an inline attachment.",
       "inputSchema": {
         "$defs": {
           "Attachment": {
