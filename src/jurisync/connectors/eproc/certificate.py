@@ -29,6 +29,7 @@ from jurisync.connectors.eproc.auth import (
     password_change,
     password_expired,
     portal_totp_account,
+    require_not_in_maintenance,
     session_from_cookies,
 )
 from jurisync.core import keycloak
@@ -150,7 +151,11 @@ def require_login_url(config, value: str) -> str:
 
 
 def _follow(session, config, response, *, cert=None, hops=14):
-    return follow_redirects(session, response, check=lambda url: require_login_url(config, url), cert=cert, hops=hops)
+    def check(url):
+        require_not_in_maintenance(config.key, url)
+        return require_login_url(config, url)
+
+    return follow_redirects(session, response, check=check, cert=cert, hops=hops)
 
 
 def _form(html, page_url, config, form_id):
