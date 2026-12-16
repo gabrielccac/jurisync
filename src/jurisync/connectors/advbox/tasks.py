@@ -14,12 +14,18 @@ from jurisync.connectors.advbox.parsers import (
 )
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
-from jurisync.core.errors import PortalError
+from jurisync.core.errors import InputError, PortalError
 
 DEDUPE_KEY = re.compile(r"[^\[\]\r\n]{1,80}")
 
 
 MAX_DEDUPE_FORM_READS = 10
+# Guests whose own agenda is read when the office's does not show a task.
+MAX_AGENDA_GUESTS = 3
+
+
+def _one_line(value):
+    return " ".join(str(value or "").split())
 
 
 def dedupe_marker(key):
@@ -141,7 +147,7 @@ class TasksMixin:
                 self.update_lawsuit_stage(options["lawsuitId"], stage_id, sub_stage_id, dry_run=True)
             created = self._create_task(options, attachments, dedupe_key, marker)
             if stage_id:
-                created["warnings"] = []
+                created.setdefault("warnings", [])
                 try:
                     created["stage"] = self.update_lawsuit_stage(options["lawsuitId"], stage_id, sub_stage_id)
                 except Exception as error:  # noqa: BLE001 - the task exists: report, never raise
@@ -167,13 +173,77 @@ class TasksMixin:
                 }
             options = {**options, "comments": _with_marker(options.get("comments") or "", marker)}
         body = self._task_body(options)
+        before = None if marker else self._candidate_ids(body)
         staged = self.stage_files(list(attachments))
         if staged:
             body["file[]"] = [item["code"] for item in staged]
-        created = {**self._send_task(body, staged, "created"), "staged": staged}
+        try:
+            created = {**self._send_task(body, staged, "created"), "staged": staged}
+        except UnconfirmedWriteError:
+            recovered = self._recover_creation(body, before, dedupe_key if marker else "")
+            if not recovered:
+                raise
+            created = {
+                "postId": recovered,
+                "created": True,
+                "staged": staged,
+                "confirmedByRead": True,
+                "warnings": ["Task found after an uncertain response. Do not recreate it. Check any attachments."],
+            }
         if marker:
             created.update(duplicate=False, dedupeMarker=marker)
         return created
+
+    def _candidate_ids(self, body):
+        """One complete, narrowly filtered page. A failed or partial read proves nothing."""
+        if not body["date"]:
+            return None
+        try:
+            result = self.search_tasks(
+                responsible=[int(user) for user in body["guests[]"]],
+                dateFrom=body["date"],
+                dateTo=body["date"],
+                taskType=body["tasks_id"],
+                pageSize=100,
+            )
+            ids = {str(task["postId"]) for task in result["tasks"]}
+            if result["hasMore"] or len(ids) != result["total"] or not all(i.isdecimal() for i in ids):
+                return None
+            return ids
+        except Exception:  # noqa: BLE001 - optional read must not hide the write outcome
+            return None
+
+    def _recover_creation(self, body, before, key):
+        """Never attribute an old, merely similar task to this POST."""
+        try:
+            if key:
+                found = self.find_by_marker(body["lawsuits_id"], key)
+                return str(found["postId"]) if found else None
+            if before is None:
+                return None
+            after = self._candidate_ids(body)
+            if after is None or len(after - before) != 1:
+                return None
+            (post_id,) = after - before
+            form = self.read_task_form(post_id)
+            expected = {
+                "editing": post_id,
+                "lawsuitId": body["lawsuits_id"],
+                "tasksId": body["tasks_id"],
+                "date": body["date"],
+                "hour": body["hour"],
+                "deadline": body["date_deadline"],
+                "local": body["local"],
+                "comments": body["comments"],
+                "dateEnd": body["date_end"],
+                "hourEnd": body["hour_end"],
+            }
+            same = all(_one_line(form[key]) == _one_line(value) for key, value in expected.items())
+            if same and set(map(str, form["guests"])) >= set(map(str, body["guests[]"])):
+                return post_id
+        except Exception:  # noqa: BLE001 - preserve the original unconfirmed write error
+            return None
+        return None
 
     def pending_record(self, post_id, guests, *, max_pages=6):
         """The listing row of ``post_id`` when it is among the pending tasks of ``guests``, else None.
@@ -213,20 +283,23 @@ class TasksMixin:
         day = strict_date(date, "date")
         if day is None:
             return None
-        query = urlencode(
-            {"start": day.isoformat(), "end": day.isoformat(), "user": "", "column": "start", "completed": "0"}
-        )
-        events = self.session.using(lambda s: s.get_data(f"/fullcalendar?{query}"))
         account = self.account_id()
-        for event in events if isinstance(events, list) else []:
-            if str(event.get("id")) != str(post_id):
-                continue
-            users = [user.get("pivot") or {} for user in event.get("users") or []]
-            own = [pivot for pivot in users if account and str(pivot.get("user_id")) == str(account)] or users
-            return {
-                "important": any(pivot.get("important") for pivot in own),
-                "urgent": any(pivot.get("urgent") for pivot in own),
-            }
+        # The office's agenda may leave out a task of another member, whose own agenda has it.
+        others = [user for user in guests if str(user) != str(account)][:MAX_AGENDA_GUESTS]
+        for user in ("", *others):
+            query = urlencode(
+                {"start": day.isoformat(), "end": day.isoformat(), "user": user, "column": "start", "completed": "0"}
+            )
+            events = self.session.using(lambda s, query=query: s.get_data(f"/fullcalendar?{query}"))
+            for event in events if isinstance(events, list) else []:
+                if str(event.get("id")) != str(post_id):
+                    continue
+                users = [member.get("pivot") or {} for member in event.get("users") or []]
+                own = [pivot for pivot in users if account and str(pivot.get("user_id")) == str(account)] or users
+                return {
+                    "important": any(pivot.get("important") for pivot in own),
+                    "urgent": any(pivot.get("urgent") for pivot in own),
+                }
         return None
 
     def read_task_form(self, post_id):
@@ -250,12 +323,18 @@ class TasksMixin:
         missing = [name for name in remove_files if name not in {item["name"] for item in form["files"]}]
         if missing:
             raise ValueError(f"The task has no attachment named {', '.join(missing)}")
+        changes = dict(changes)
+        confirmed = changes.pop("confirmed_flags", None)
         flags = self.task_flags(post_id, form["guests"], form["date"], record)
         if flags is None:
-            raise ValueError(
-                f"ADVBOX task {post_id} was not found in the agenda of {form['date']}, so its important/urgent flags "
-                "cannot be read; refusing to edit (the edit would clear them)"
-            )
+            if confirmed is None:
+                raise InputError(
+                    f"ADVBOX does not show whether task {post_id} is marked important or urgent, and the edit would "
+                    "clear both. Nothing was sent",
+                    next_step="pergunte ao usuário se a tarefa está marcada como Importante e como Urgente no ADVBOX e "
+                    "repita com confirmedImportant e confirmedUrgent. Não crie outra tarefa no lugar.",
+                )
+            flags = confirmed
         body = build_edit_body(form, account_id=self.account_id(), flags=flags, **changes)
         return form, body
 

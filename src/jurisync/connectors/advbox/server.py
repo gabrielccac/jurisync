@@ -12,7 +12,7 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, ContentBlock, TextContent, Tool
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from jurisync.connectors.advbox import tools_files, tools_records, tools_reports, tools_tasks, tools_templates
 from jurisync.connectors.advbox.client import AdvboxClient
@@ -50,7 +50,7 @@ from jurisync.connectors.advbox.toolkit import (  # noqa: F401 - re-exported: te
     call,
     write,
 )
-from jurisync.core import calls, names, responses, upload_links
+from jurisync.core import calls, credentials, names, responses, upload_links
 from jurisync.core.documents_dir import resolve_saved_document
 from jurisync.core.errors import InputError
 from jurisync.core.mcp import (
@@ -193,11 +193,44 @@ ATTACHMENT_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".mp3", ".txt"}
 UPLOAD_SUFFIXES = UPLOAD_EXTENSIONS
 
 
+def _saved_names(value):
+    """The names alone, when the agent passes the upload's whole answer (``{"savedAs": [...]}``), also inside a list."""
+    if isinstance(value, dict) and "savedAs" in value:
+        return _saved_names(value["savedAs"])
+    if isinstance(value, list):
+        names = []
+        for item in value:
+            found = _saved_names(item)
+            names.extend(found if isinstance(found, list) else [found])
+        return names
+    return value
+
+
+SavedNames = Annotated[list[Annotated[str, Field(min_length=1, max_length=128)]], BeforeValidator(_saved_names)]
+
+
+def _saved_document(name):
+    """The saved file, or an error that says how to send one: the agent often passes a name or path of the user's
+    computer, which a hosted server cannot read."""
+    try:
+        return resolve_saved_document(name)
+    except (FileNotFoundError, ValueError):
+        raise InputError(
+            f"No saved document named {name}",
+            next_step=(
+                "o servidor não lê o computador do usuário. Gere advbox_upload_link, envie o arquivo completo por ele e "
+                "use o nome devolvido em savedAs. Não envie só um trecho."
+                if credentials.tenant()
+                else "use o nome devolvido em savedAs por uma ferramenta que salvou o arquivo, sem pasta."
+            ),
+        ) from None
+
+
 def _saved_files(names, suffixes=ATTACHMENT_SUFFIXES):
     """Read files that another tool saved in the shared documents folder (confined to that folder)."""
     files = []
     for name in names:
-        path = resolve_saved_document(name)
+        path = _saved_document(name)
         if path.suffix.lower() not in suffixes:
             raise ValueError(f"Attachment {name} is not a supported type ({', '.join(sorted(suffixes))})")
         data = path.read_bytes()
@@ -1036,7 +1069,7 @@ def create_server(*, hosted: bool = False):
             Field(description="Folder path from advbox_list_files, e.g. '00-PROTOCOLAR'; '' = root."),
         ],
         files: Annotated[
-            list[Annotated[str, Field(min_length=1, max_length=128)]],
+            SavedNames,
             Field(
                 min_length=1,
                 max_length=MAX_UPLOAD_FILES,
@@ -1052,10 +1085,17 @@ def create_server(*, hosted: bool = False):
 
         return write(run, dryRun)
 
+    whole_file = " Attach the complete file; never shorten a PDF to fit an inline attachment." + (
+        " File on the user's computer → advbox_upload_link, then its savedAs names in attachmentFiles."
+        if hosted
+        else ""
+    )
+
     @server.tool(
         name="advbox_create_task",
         title="Create ADVBOX task",
-        description="Create a task on a lawsuit (date, hour, deadline, local, important/urgent, agenda, end date/hour). Attachments: base64 or savedAs names (attachmentFiles), max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Attachments require ADVBOX_UPLOAD_FOLDER. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
+        description="Create a task on a lawsuit (date, hour, deadline, local, important/urgent, agenda, end date/hour). Attachments: base64 or savedAs names (attachmentFiles), max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. Pass a stable one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false."
+        + whole_file,
         annotations=WRITE,
     )
     def create_task(
@@ -1099,7 +1139,7 @@ def create_server(*, hosted: bool = False):
             ),
         ] = [],
         attachmentFiles: Annotated[
-            list[Annotated[str, Field(min_length=1, max_length=128)]],
+            SavedNames,
             Field(
                 max_length=5,
                 description='savedAs names in the shared documents folder, e.g. ["ata.pdf"].',
@@ -1155,7 +1195,8 @@ def create_server(*, hosted: bool = False):
     @server.tool(
         name="advbox_update_task",
         title="Update ADVBOX task",
-        description="Edit a PENDING task; omitted fields stay (important/urgent, local, end and agenda settings are kept). IMPORTANT: ADVBOX replaces the task, so the result has a NEW postId (replacedPostId no longer exists). Existing attachments stay. Use expectComments to avoid editing the wrong task. Unremoved files go to removeErrors. If unconfirmed the error says the task MAY have been replaced: search the lawsuit's tasks before retrying. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
+        description="Edit a PENDING task; omitted fields stay (important/urgent, local, end and agenda settings are kept). IMPORTANT: ADVBOX replaces the task, so the result has a NEW postId (replacedPostId no longer exists). Existing attachments stay. If an edit fails, never create another task instead. Use expectComments to avoid editing the wrong task. Unremoved files go to removeErrors. If unconfirmed the error says the task MAY have been replaced: search the lawsuit's tasks before retrying. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false."
+        + whole_file,
         annotations=DESTRUCTIVE,
     )
     def update_task(
@@ -1182,13 +1223,19 @@ def create_server(*, hosted: bool = False):
             ),
         ] = [],
         attachmentFiles: Annotated[
-            list[Annotated[str, Field(min_length=1, max_length=128)]],
+            SavedNames,
             Field(max_length=5, description='savedAs names, e.g. ["ata.pdf"].'),
         ] = [],
         removeFiles: Annotated[
             list[Annotated[str, Field(min_length=1, max_length=255)]],
             Field(max_length=10, description="Attachment names to delete."),
         ] = [],
+        confirmedImportant: Annotated[
+            bool | None, Field(description="Only when an error asks: current Importante, checked by the user.")
+        ] = None,
+        confirmedUrgent: Annotated[
+            bool | None, Field(description="Only when an error asks: current Urgente, checked by the user.")
+        ] = None,
         expectComments: ExpectComments = "",
         dryRun: Annotated[bool, Field(description="Return the body without sending. Use first.")] = False,
     ) -> dict[str, Any]:
@@ -1202,6 +1249,10 @@ def create_server(*, hosted: bool = False):
                 "deadline": advbox_date(deadline),
                 "guests": guests,
             }
+            if (confirmedImportant is None) != (confirmedUrgent is None):
+                raise InputError("confirmedImportant and confirmedUrgent go together")
+            if confirmedImportant is not None:
+                changes["confirmed_flags"] = {"important": confirmedImportant, "urgent": confirmedUrgent}
             if dryRun:
                 return client.preview_update(
                     postId, changes, files, expect_comments=expectComments, remove_files=removeFiles

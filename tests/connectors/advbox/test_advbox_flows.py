@@ -631,6 +631,13 @@ class TaskFlagsTest(FlowCase):
         self.assertEqual(flags, {"important": True, "urgent": False})
         self.assertIn("start=2026-12-30", self.session.get_data.call_args.args[0])
 
+    def test_a_task_of_another_member_is_found_in_that_members_agenda(self):
+        self.session.get_data.side_effect = lambda path: samples.FULLCALENDAR if "user=7" in path else []
+        with mock.patch.object(self.client, "account_id", return_value=1):
+            flags = self.client.task_flags("555", [1, 7], "30/12/2026", None)
+        self.assertEqual(flags, {"important": True, "urgent": False})
+        self.assertEqual(self.session.get_data.call_count, 2)
+
     def test_a_task_missing_from_the_agenda_gives_none_so_the_edit_is_refused(self):
         self.session.get_data.return_value = []
         self.assertIsNone(self.client.task_flags("555", [1], "30/12/2026", None))

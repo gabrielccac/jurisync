@@ -534,7 +534,9 @@ def parse_create_response(response):
     payload = json.loads(response) if isinstance(response, str) else response
     post_id = ((payload or {}).get("kanban") or {}).get("add")
     if not post_id:
-        raise ValueError("ADVBOX task creation returned no post ID")
+        fields = ", ".join(sorted(map(str, payload))) if isinstance(payload, dict) else type(payload).__name__
+        flag = f"; create={payload['create']}" if isinstance(payload, dict) and "create" in payload else ""
+        raise ValueError(f"ADVBOX task creation returned no post ID (answer fields: {fields or 'none'}{flag})")
     return {"postId": str(post_id), "created": payload.get("create") is True, "raw": payload}
 
 
