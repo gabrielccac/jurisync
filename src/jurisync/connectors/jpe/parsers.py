@@ -209,6 +209,22 @@ def page_message(html):
     return ""
 
 
+# The JPe ("Sistema RUPE") page for a failure of its own: "ERRO! Ocorreu um erro ao executar a funcionalidade
+# solicitada. Número de protocolo: <n>". Seen 12/12/2026 at the PDPJ callback, after the SSO accepted the CPF,
+# password and code of an account that has no JPe user.
+SYSTEM_ERROR = "ocorreu um erro ao executar a funcionalidade"
+PROTOCOL = re.compile(r"numero\s+de\s+protocolo\s*:?\s*(\d+)", re.I)
+
+
+def system_error(html):
+    """The protocol number of JPe's own error page ("" when it shows none), else None for any other page."""
+    text = norm(text_of(soup_of(html)))
+    if SYSTEM_ERROR not in text:
+        return None
+    match = PROTOCOL.search(text)
+    return match.group(1) if match else ""
+
+
 def sso_refusal(html):
     """The PDPJ SSO's error-page message (``#kc-error-message``), else "". Identifiers are masked."""
     soup = soup_of(html)

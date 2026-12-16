@@ -255,6 +255,24 @@ class LoginTests(unittest.TestCase):
         self.assertEqual(session.route, "sso")
         self.assertEqual(len(http.posted()), 3)
 
+    def test_jpe_error_page_after_the_pdpj_callback_is_not_registered(self):
+        # Seen 12/12/2026: the SSO accepts the code and the callback answers JPe's own error page.
+        otp_page = (
+            b'<form id="kc-otp-login-form" action="https://sso.cloud.pje.jus.br/auth/realms/pje/login-actions/'
+            b'authenticate?step=otp"><input name="otp"/></form>'
+        )
+        http = self.sso_routes(otp_page, redirect(HOST + "/rupe/loginSsoKeycloakServlet/callback?code=x"))
+        error_page = (
+            "<html><head><title>Sistema RUPE</title></head><body>ERRO! Ocorreu um erro ao executar a funcionalidade "
+            "solicitada. Número de protocolo: 123456 Caso necessário, contate o administrador.</body></html>"
+        ).encode()
+        http.routes[("GET", HOST + "/rupe/loginSsoKeycloakServlet/callback")] = Response(body=error_page)
+        with mock.patch.dict(os.environ, SSO_ENV, clear=True), self.assertRaises(LoginRejected) as raised:
+            client.login(http_factory=lambda: http, clock=lambda: 1_000_000_005.0, sleep=lambda _: None)
+        self.assertEqual(raised.exception.reason, "not_registered")
+        self.assertIn("protocol 123456", str(raised.exception))
+        self.assertIn("TJMG_JPE_2G_LOGIN", str(raised.exception))
+
     def test_sso_code_form_to_another_host_is_refused_before_any_code_is_made(self):
         otp_page = b'<form id="kc-otp-login-form" action="https://elsewhere.example/otp"><input name="otp"/></form>'
         http = self.sso_routes(otp_page, redirect(HOST + "/rupe/loginSsoKeycloakServlet/callback?code=x"))

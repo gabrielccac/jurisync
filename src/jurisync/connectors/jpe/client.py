@@ -604,6 +604,15 @@ def _sso_login(http, portal, html, page_url, username, password, account, *, clo
             + (f' (JPe: "{message}")' if message else ""),
             reason="not_registered",
         )
+    protocol = parsers.system_error(landing)
+    if protocol is not None:
+        raise LoginRejected(
+            "PDPJ accepted the CPF, password and authenticator code, but JPe answered its own error page when it "
+            f"received the login (protocol {protocol or 'not shown'}): this PDPJ account is not linked to a JPe user. "
+            "The lawyer has to register in JPe (self-registration with an ICP certificate at jpe.tjmg.jus.br), or "
+            f"set JPe's own login ({portal.env_name('LOGIN')} and {portal.env_name('LOGIN_PASSWORD')})",
+            reason="not_registered",
+        )
     return Page(response.url, landing)
 
 
