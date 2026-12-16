@@ -250,7 +250,7 @@ class AdvboxRepresentative(TypedDict):
 
 
 class AdvboxCustomer(TypedDict):
-    """A customer (pessoa) as ADVBOX's form holds it; a CPF in ``identification`` is masked."""
+    """A customer (pessoa) as ADVBOX's form holds it; ``identification`` is the whole CPF or CNPJ."""
 
     name: str | None
     identification: str | None
@@ -430,7 +430,7 @@ class AdvboxTransaction(TypedDict):
 
 
 class AdvboxFoundCustomer(TypedDict):
-    """A person found by the global search (the CPF is masked; a CNPJ stays whole)."""
+    """A person found by the global search; ``taxId`` is the whole CPF or CNPJ."""
 
     kind: Literal["customer"]
     customerId: str

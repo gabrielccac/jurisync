@@ -381,7 +381,7 @@ def create_server(*, hosted: bool = False):
     @server.tool(
         name="advbox_get_session",
         title="Ensure ADVBOX session",
-        description="Authenticate headlessly with the configured trusted device. Read-only.",
+        description="Authenticate headlessly with the configured trusted device and return the e-mail of the ADVBOX account in use. Read-only.",
         annotations=READ_ONLY,
     )
     def ensure_session() -> dict[str, Any]:
@@ -461,7 +461,7 @@ def create_server(*, hosted: bool = False):
     @server.tool(
         name="advbox_get_customer",
         title="Get ADVBOX customer",
-        description="One customer by id (customerId from advbox_list_customers): registration data, origin, contact, address, representative, and its lawsuits (lawsuitId, action type, number). CPF comes masked. Read-only.",
+        description="One customer by id (customerId from advbox_list_customers): registration data, origin, contact, address, representative, and its lawsuits (lawsuitId, action type, number). Read-only.",
         annotations=READ_ONLY,
     )
     def get_customer(customerId: Id, includeLawsuits: bool = True) -> dict[str, Any]:

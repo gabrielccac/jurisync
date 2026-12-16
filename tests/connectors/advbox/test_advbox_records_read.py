@@ -79,7 +79,7 @@ class SearchCase(unittest.TestCase):
 
 
 class SearchTest(SearchCase):
-    def test_people_and_lawsuits_come_clean_with_their_ids_and_a_masked_cpf(self):
+    def test_people_and_lawsuits_come_clean_with_their_ids_and_the_whole_cpf(self):
         self.answers["/search"] = search_answer()
         result = self.records.search("fict")
         self.assertEqual(self.posted, [("/search", {"search": "fict"})])
@@ -90,7 +90,7 @@ class SearchTest(SearchCase):
                 "kind": "customer",
                 "customerId": CID,
                 "name": "MARIA FICTICIA",
-                "taxId": "123.***.***-09",
+                "taxId": "123.456.789-09",
                 "createdAt": "2026-12-09",
             },
         )
@@ -107,7 +107,7 @@ class SearchTest(SearchCase):
             },
         )
         text = json.dumps(result)
-        for private in ("maria@example.invalid", "90000-0000", "123.456.789-09", "<span"):
+        for private in ("maria@example.invalid", "90000-0000", "<span"):
             self.assertNotIn(private, text)
 
     def test_the_answer_matches_the_listing_contract_and_pages_by_offset(self):
@@ -147,7 +147,7 @@ class TaxIdTest(SearchCase):
         )
         result = self.records.tax_id("12345678909")
         TypeAdapter(AdvboxTaxIdCheck).validate_python(result, strict=True)
-        self.assertEqual((result["exists"], result["customerId"], result["taxId"]), (True, CID, "123.***.***-09"))
+        self.assertEqual((result["exists"], result["customerId"], result["taxId"]), (True, CID, "123.456.789-09"))
 
     def test_an_empty_answer_means_it_is_free_and_a_cnpj_slash_becomes_a_bar(self):
         result = self.records.tax_id("11.222.333/0001-81")

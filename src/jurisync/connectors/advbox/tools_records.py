@@ -18,7 +18,7 @@ def register(server, client, documents):  # noqa: ARG001 - the tools here need o
     @server.tool(
         name="advbox_search_records",
         title="Search ADVBOX records",
-        description="Find people and lawsuits. mode=all (default): global search by name, CPF/CNPJ, CNJ number or folder (3+ characters; be specific, page with offset). mode=tax_id: is this CPF/CNPJ already registered? mode=cnj: which court a CNJ number belongs to. Read-only; no third-party lookup. Answer: records with customerId/lawsuitId (CPF masked); or exists + customerId; or valid + courtId.",
+        description="Find people and lawsuits. mode=all (default): global search by name, CPF/CNPJ, CNJ number or folder (3+ characters; be specific, page with offset). mode=tax_id: is this CPF/CNPJ already registered? mode=cnj: which court a CNJ number belongs to. Read-only; no third-party lookup. Answer: records with customerId/lawsuitId; or exists + customerId; or valid + courtId.",
         annotations=READ_ONLY,
     )
     def search_records(
