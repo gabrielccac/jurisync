@@ -1,5 +1,5 @@
 {
-  "description": "A person found by the global search (the CPF is masked; a CNPJ stays whole).",
+  "description": "A person found by the global search; ``taxId`` is the whole CPF or CNPJ.",
   "properties": {
     "createdAt": {
       "anyOf": [

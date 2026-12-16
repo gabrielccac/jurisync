@@ -15,7 +15,6 @@ from jurisync.connectors.advbox.parsers import (
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
 from jurisync.core.errors import InputError, NotFound
-from jurisync.core.redaction import mask_cpf
 
 # The listing's search box takes at most this many characters.
 SEARCH_CHARS = 40
@@ -27,30 +26,8 @@ if TYPE_CHECKING:
     from jurisync.connectors.advbox.writes import WritesMixin
 
 
-def public_customer(customer):
-    """The customer as the tools return it: every CPF masked (docs/padroes.md, section 5); a CNPJ stays whole."""
-    representative = customer.get("representative")
-    return {
-        **customer,
-        "identification": mask_cpf(customer.get("identification")),
-        "representative": (
-            {**representative, "identification": mask_cpf(representative.get("identification"))}
-            if representative
-            else None
-        ),
-    }
-
-
 def _digits(value):
     return re.sub(r"\D", "", str(value or ""))
-
-
-def _masked(body):
-    """The body a dry run shows, with the CPF fields masked."""
-    return {
-        key: mask_cpf(value) if key in ("identification", "rep_identification") else value
-        for key, value in body.items()
-    }
 
 
 class CustomersMixin:
@@ -77,14 +54,14 @@ class CustomersMixin:
         return form
 
     def get_customer(self, customer_id, *, with_lawsuits=True):
-        """The customer's fields (CPF masked) and its lawsuits ``[{lawsuitId, actionType, parties, processNumber,
+        """The customer's fields and its lawsuits ``[{lawsuitId, actionType, parties, processNumber,
         date}]``."""
         form = self.customer_form(customer_id)
         lawsuits = None
         if with_lawsuits:
             html = self.session.using(lambda s: s.get_html(f"/search/lawsuits/{quote(str(customer_id), safe='')}"))
             lawsuits = parse_customer_lawsuits(html)
-        return {"customerId": str(customer_id), "customer": public_customer(form["customer"]), "lawsuits": lawsuits}
+        return {"customerId": str(customer_id), "customer": form["customer"], "lawsuits": lawsuits}
 
     def _same_identification(self, identification, exclude=""):
         """Customers that already hold ``identification`` (CPF/CNPJ, any punctuation): the listing's search finds the
@@ -128,7 +105,7 @@ class CustomersMixin:
                 return {
                     "dryRun": True,
                     "fields": sorted(k for k, v in fields.items() if v is not None),
-                    "body": _masked(body),
+                    "body": body,
                 }
             name = str(fields["name"]).strip()[:SEARCH_CHARS]
             before = {row.get("customerId") for row in self.list_customers(search=name, pageSize=100)["records"]}
@@ -178,7 +155,7 @@ class CustomersMixin:
                 )
             if dry_run:
                 fields = sorted(key for key, value in changes.items() if value is not None)
-                return {"dryRun": True, "customerId": str(customer_id), "fields": fields, "body": _masked(body)}
+                return {"dryRun": True, "customerId": str(customer_id), "fields": fields, "body": body}
             _, cause = self._post_once(f"/customers/{quote(str(customer_id), safe='')}", body, "the customer's data")
             after = self._read_after(customer_id, cause)
         missing = unapplied_fields(overrides, after["pairs"])
@@ -188,7 +165,7 @@ class CustomersMixin:
                 "Read the customer (advbox_get_customer) before retrying."
             )
         changed = sorted(key for key in CUSTOMER_FIELDS if form["customer"].get(key) != after["customer"].get(key))
-        return {"customerId": str(customer_id), "changed": changed, "customer": public_customer(after["customer"])}
+        return {"customerId": str(customer_id), "changed": changed, "customer": after["customer"]}
 
     def _read_after(self, customer_id, cause):
         try:

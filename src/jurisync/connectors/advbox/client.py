@@ -36,6 +36,7 @@ from jurisync.connectors.advbox.session import AdvboxSession
 from jurisync.connectors.advbox.stages import LAWSUIT_READ_TRIES, LAWSUIT_READ_WAIT, StagesMixin
 from jurisync.connectors.advbox.tasks import DEDUPE_KEY, MAX_DEDUPE_FORM_READS, TasksMixin, _with_marker, dedupe_marker
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, WritesMixin, _plain
+from jurisync.core import credentials
 
 __all__ = [
     "AdvboxClient",
@@ -79,4 +80,6 @@ class AdvboxClient(ReadsMixin, WritesMixin, TasksMixin, StagesMixin, CustomersMi
 
     def ensure_session(self):
         self.session.using(lambda s: s.get_json(table_path("customers", page=1, pageSize=1)))
-        return {"authenticated": True, "url": f"{base_url()}/"}
+        # The saved session is kept per office and e-mail, so the configured e-mail is the account logged in.
+        email = (credentials.env("ADVBOX_EMAIL") or "").strip() or None
+        return {"authenticated": True, "url": f"{base_url()}/", "email": email}

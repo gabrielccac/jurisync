@@ -1340,7 +1340,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "One customer by id (customerId from advbox_list_customers): registration data, origin, contact, address, representative, and its lawsuits (lawsuitId, action type, number). CPF comes masked. Read-only.",
+      "description": "One customer by id (customerId from advbox_list_customers): registration data, origin, contact, address, representative, and its lawsuits (lawsuitId, action type, number). Read-only.",
       "inputSchema": {
         "properties": {
           "customerId": {
@@ -1616,7 +1616,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Authenticate headlessly with the configured trusted device. Read-only.",
+      "description": "Authenticate headlessly with the configured trusted device and return the e-mail of the ADVBOX account in use. Read-only.",
       "inputSchema": {
         "properties": {},
         "type": "object"
@@ -2645,7 +2645,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Find people and lawsuits. mode=all (default): global search by name, CPF/CNPJ, CNJ number or folder (3+ characters; be specific, page with offset). mode=tax_id: is this CPF/CNPJ already registered? mode=cnj: which court a CNJ number belongs to. Read-only; no third-party lookup. Answer: records with customerId/lawsuitId (CPF masked); or exists + customerId; or valid + courtId.",
+      "description": "Find people and lawsuits. mode=all (default): global search by name, CPF/CNPJ, CNJ number or folder (3+ characters; be specific, page with offset). mode=tax_id: is this CPF/CNPJ already registered? mode=cnj: which court a CNJ number belongs to. Read-only; no third-party lookup. Answer: records with customerId/lawsuitId; or exists + customerId; or valid + courtId.",
       "inputSchema": {
         "properties": {
           "mode": {
