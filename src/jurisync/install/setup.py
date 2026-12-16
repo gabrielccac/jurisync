@@ -40,6 +40,7 @@ FILE_SUFFIXES = ("_P12", "_PFX")  # variables that hold the path of a certificat
 MACHINE_NAMES = ("JURISYNC_ENV_FILE", "JURISYNC_CHROME_PATH", "LIBREOFFICE_BIN", "*_LOGIN_URL")
 # Variables outside the portal registry that a bundle may carry: the other systems' logins and per-office settings.
 SYSTEM_NAMES = (
+    "PJE_AUTH", "EPROC_AUTH", "PJE_A3_PIN",
     "PJE_A1_P12", "PJE_A1_PIN", "PROJUDI_A1_P12", "PROJUDI_A1_PIN", "ESAJ_A1_P12", "ESAJ_A1_PIN",
     "PJE_ALLOW_DRAFT_WRITES", "ADVBOX_EMAIL", "ADVBOX_PASSWORD", "ADVBOX_DEVICE_ID", "ADVBOX_UPLOAD_FOLDER",
     "ADVBOX_ALLOW_WRITES", "JURIDIQ_EMAIL", "JURIDIQ_PASSWORD", "JURIDIQ_ALLOW_WRITES", "DJEN_SEARCHES",
