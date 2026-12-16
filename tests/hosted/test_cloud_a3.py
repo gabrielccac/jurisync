@@ -69,9 +69,12 @@ def test_with_the_opt_in_the_eproc_and_pje_a3_portals_are_planned(office):
     assert values["PJE_A3_PIN"] == "246810" and values["PJE_A3_CERT"] == "0123456789abcdef"
     assert "PJE_AUTH" not in values
 
+    # Without the certificate choice the portals stay on the office, with no check: a call answers what is missing.
     missing = provision.plan_office("nuvem", {"TJSC_1G_2FA_DATA": SECRET, "PJE_A3_PIN": "246810"})
-    assert missing.portals == [] and "PJE_A3_CERT" in missing.skipped["tjsc-1g"]
-    assert "PJE_1G_2FA_DATA" in missing.skipped["trf1-1g"]
+    assert (missing.portals, missing.skipped, missing.checks) == (["tjsc-1g", "trf1-1g"], {}, [])
+    assert any(note.startswith("tjsc-1g: faltam") and "PJE_A3_CERT" in note for note in missing.notes)
+    assert any(note.startswith("trf1-1g: faltam") and "PJE_1G_2FA_DATA" in note for note in missing.notes)
+    assert missing.connectors == ["pje", "eproc", "djen"]
 
 
 def test_without_the_opt_in_nothing_changes(office):

@@ -24,7 +24,7 @@ method = "password_totp"
 secrets = ["TJMS_ESAJ_USERNAME", "TJMS_ESAJ_PASSWORD"]
 
 # Tucujuris (TJAP, sistema próprio; não é o PJe tjap-1g). Advogado entra com OAB + seccional ("1234AP"), não com CPF:
-# em 16/11 o CPF foi recusado com "Essa conta de usuário não existe". Ajustar TJAP_TUCUJURIS_USERNAME no .env.
+# em 16/11 o CPF foi recusado; usuário 5091AP desde 09/12.
 # 2FA: conta "Tucujuris" do export do Google Authenticator (TJAP_TUCUJURIS_OTP_PROFILE_MATCH).
 [tjap-tucujuris]
 method = "password_totp"
@@ -34,3 +34,8 @@ secrets = ["TJAP_TUCUJURIS_USERNAME", "TJAP_TUCUJURIS_PASSWORD", "TJAP_TUCUJURIS
 [tjap-1g]
 method = "password_totp"
 secrets = ["TJAP_1G_USERNAME", "TJAP_1G_PASSWORD", "TJAP_1G_2FA_QR|TJAP_1G_2FA_DATA"]
+
+# PJe TJAP 2º grau (pje.tjap.jus.br/2g/): mesmo login geral do PDPJ que o 1G. 09/12.
+[tjap-2g]
+method = "password_totp"
+secrets = ["TJAP_2G_USERNAME", "TJAP_2G_PASSWORD", "TJAP_2G_2FA_QR|TJAP_2G_2FA_DATA"]

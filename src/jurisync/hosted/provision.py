@@ -13,7 +13,9 @@ offices' accounts) and decides, per portal, whether the server can log in there:
 * A3 portals (``*_A3_PIN``: a physical token) are skipped: the token has to be on the machine that logs in. An office
   whose ``settings.toml`` says ``[hosted] a3 = "remoteid"`` keeps its A3 portals (Eproc and PJe): the server signs its
   Certisign cloud A3 through RemoteID-linux (``core.remoteid``), with ``PJE_A3_PIN`` and ``PJE_A3_CERT`` in its vault.
-* Portals whose declared secrets are missing are skipped, so the server never tries a login that cannot work.
+* Portals whose declared secrets are missing stay on the office (profile and connector) with what they have, but get
+  no login check: a call answers ``login_missing`` naming the variables, so the office sees what to fix instead of a
+  court that seems not configured. A declared portal is never dropped.
 * Legacy names (``*_USUARIO``/``*_SENHA``/``*_EXPORT_DATA``, older prefixes) become the canonical ones in the bundle;
   the customer's ``.env`` is not changed.
 * QR images become ``*_2FA_DATA`` text, the A1 file becomes bytes, and the office's write settings travel with it
@@ -204,10 +206,10 @@ def plan_office(customer: str, values: Mapping[str, str], *, name: str | None = 
         if is_a3(setup):
             groups = (*groups, remoteid.PIN, remoteid.CHOSEN_CERTIFICATE)
         missing = [group for group in groups if not group_present(group, values)]
-        if missing:
-            plan.skipped[key] = "faltam " + ", ".join(missing)
-            continue
         plan.portals.append(key)
+        if missing:
+            plan.notes.append(f"{key}: faltam {', '.join(missing)} (fica listado; o login responde login_missing)")
+            continue
         if is_a3(setup):
             cloud_portals.append(key)
         elif "password_email" in (setup.method, config.auth):
@@ -243,7 +245,8 @@ def plan_office(customer: str, values: Mapping[str, str], *, name: str | None = 
         )
     if browsers:
         plan.notes.append(f"{browsers} portal(is) Eproc entram por Chrome headless (browser_totp)")
-    served = {portals.get(key).system for key in plan.portals if key not in SERVICES}
+    # Every declared portal's system, an A3 one kept local included: its calls answer why the server does not log in.
+    served = {portals.get(key).system for key in (*plan.portals, *plan.skipped) if key not in SERVICES}
     served |= {key for key in plan.portals if key in SERVICES} | {"djen"}
     plan.connectors = [system for system in SYSTEM_ORDER if system in served]
     plan.endpoints = registry.endpoints(plan.connectors, protocolo=customers.hosted_protocolo(customer))

@@ -197,12 +197,17 @@ SERVICES = registry.SERVICES
 
 
 def offered_portals(connector: str) -> tuple[str, ...] | None:
-    """The portals the current office has a login for; None for a connector without portals."""
+    """The portals offered to the current office: every one its profile declares, with a login or not, plus those it
+    has a login for; None for a connector without portals. A declared portal is never left out because its login is
+    incomplete, refused or kept local (A3): calling it answers that reason, so the office learns what to fix."""
     spec = registry.CONNECTORS.get(connector)
     if spec is None or not spec.portals():
         return None
     configured = getattr(importlib.import_module(spec.module), "configured_portals", None)
-    return tuple(configured()) if configured else spec.portals()
+    if configured is None:
+        return spec.portals()
+    offered = set(configured()) | set(customers.declared_portals(spec.portals()))
+    return tuple(key for key in spec.portals() if key in offered)
 
 
 def served_portals() -> tuple[str, ...]:
