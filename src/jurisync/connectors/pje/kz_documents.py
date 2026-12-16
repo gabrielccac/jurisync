@@ -8,7 +8,7 @@ import re
 
 from curl_cffi.requests.exceptions import RequestException
 
-from jurisync.connectors.pje.kz import API, Api, _text
+from jurisync.connectors.pje.kz import API, Api, _text, forget_notices
 from jurisync.core.document_text import extract_document_text
 from jurisync.core.documents import MAX_DOCUMENT_BYTES
 from jurisync.core.documents_dir import save_document
@@ -64,6 +64,15 @@ def _portal_error(content):
 
 def _fetch(api, process_id, document_id, params, accept):
     out = {"status": None, "content_type": "", "bytes": 0, "content": None}
+    # Opening a document may register a ciência: the process' kept expedientes no longer tell its state.
+    forget_notices(api.session, process_id)
+    try:
+        return _read_content(api, process_id, document_id, params, accept, out)
+    finally:
+        forget_notices(api.session, process_id)
+
+
+def _read_content(api, process_id, document_id, params, accept, out):
     response = api._get(
         f"{API}/processos/id/{process_id}/documentos/id/{document_id}/conteudo",
         params,
