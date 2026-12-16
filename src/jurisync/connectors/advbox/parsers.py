@@ -533,6 +533,9 @@ def parse_workflow_steps(html):
 def parse_create_response(response):
     payload = json.loads(response) if isinstance(response, str) else response
     post_id = ((payload or {}).get("kanban") or {}).get("add")
+    if not post_id and isinstance(payload, dict) and payload.get("create") is True:
+        # ADVBOX saved the task, but gives its ID only for the board of the account: the caller finds it by reading.
+        return {"postId": "", "created": True, "raw": payload}
     if not post_id:
         fields = ", ".join(sorted(map(str, payload))) if isinstance(payload, dict) else type(payload).__name__
         flag = f"; create={payload['create']}" if isinstance(payload, dict) and "create" in payload else ""

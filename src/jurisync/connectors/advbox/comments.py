@@ -206,6 +206,8 @@ class AdvboxComments:
             created = parse_create_response(answer)
         except (ValueError, TypeError, AttributeError) as error:
             raise UnconfirmedWriteError(f"{unconfirmed} Cause: {_plain(error)}.") from error
+        if not created["postId"]:
+            raise UnconfirmedWriteError(f"{unconfirmed} Cause: ADVBOX saved it without giving its ID.")
         result = {"postId": created["postId"], "lawsuitId": body["lawsuits_id"], "inThread": bool(body["token"])}
         try:
             modal = self._modal(created["postId"])

@@ -238,7 +238,7 @@ class CreationWithoutAnId(WriteCase):
         self.assertEqual((result["postId"], result["confirmedByRead"]), ("902", True))
         self.assertEqual(self.session.post.call_count, 1)
 
-    def test_another_task_or_an_unreadable_listing_stays_unconfirmed(self):
+    def test_another_task_or_an_unreadable_listing_is_never_taken_for_it(self):
         self.session.post.return_value = self.ANSWER
         cases = {
             "different task": ([self.listing(), self.listing("902")], [self.created_form(comments="outra")]),
@@ -251,8 +251,30 @@ class CreationWithoutAnId(WriteCase):
                 self.session.post.reset_mock()
                 self.client.search_tasks.side_effect = listings
                 self.client.read_task_form.side_effect = forms
-                with self.assertRaisesRegex(UnconfirmedWriteError, r"answer fields: create, message; create=True"):
-                    self.client.create_task(OPTIONS)
+                result = self.client.create_task(OPTIONS)
+                self.assertEqual((result["postId"], result["created"], result["confirmedByRead"]), (None, True, False))
+                self.assertIn("Do NOT send it again", result["warnings"][0])
+                self.assertEqual(self.session.post.call_count, 1)
+
+    def test_without_create_true_it_stays_unconfirmed(self):
+        self.session.post.return_value = {"message": "x"}
+        self.client.search_tasks.side_effect = [self.listing(), self.listing()]
+        with self.assertRaisesRegex(UnconfirmedWriteError, "answer fields: message"):
+            self.client.create_task(OPTIONS)
+        self.assertEqual(self.session.post.call_count, 1)
+
+    def test_an_edit_reports_the_replacement_found_by_reading(self):
+        self.client.task_flags = mock.Mock(return_value={"important": False, "urgent": False})
+        self.session.post.return_value = {"create": True, "event": "message", "message": "ok", "kanban": {"add": ""}}
+        self.client._candidate_ids = mock.Mock(return_value={"100"})
+        for found in ("902", None):
+            with self.subTest(found=found):
+                self.session.post.reset_mock()
+                self.client._recover_creation = mock.Mock(return_value=found)
+                result = self.client.update_task("100", {}, remove_files=())
+                self.assertEqual((result["postId"], result["replacedPostId"]), (found, "100"))
+                self.assertEqual(result["confirmedByRead"], bool(found))
+                self.assertEqual(len(result["warnings"]), 1)
                 self.assertEqual(self.session.post.call_count, 1)
 
 
