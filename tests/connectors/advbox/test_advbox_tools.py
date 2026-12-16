@@ -15,6 +15,7 @@ from jurisync.connectors.advbox.parsers import (
 )
 from jurisync.connectors.advbox.session import AdvboxSession
 from jurisync.core.documents_dir import save_document
+from jurisync.core.errors import InputError
 from tests.connectors.advbox.helpers import WRITE_ENV, fake_session, tool
 
 REPORT = {
@@ -162,7 +163,7 @@ class CreateTaskToolTest(unittest.TestCase):
             server._saved_files(["page_1.html"])
         with mock.patch.object(server, "MAX_ATTACHMENT_BYTES", 10), self.assertRaises(ValueError):
             server._saved_files(["big_1.pdf"])
-        with self.assertRaises(FileNotFoundError):
+        with self.assertRaisesRegex(InputError, "No saved document"):
             server._saved_files(["nope_1.pdf"])
 
     def test_dry_run_previews_without_the_write_gate_or_any_request(self):
@@ -397,7 +398,7 @@ class UpdateTaskTest(unittest.TestCase):
         }
         self.session.get_data.return_value = []
         self.serve(edit_form())
-        with self.assertRaisesRegex(ValueError, "important/urgent"):
+        with self.assertRaisesRegex(ValueError, "important or urgent"):
             self.client.update_task("285556378", {})
         self.session.post.assert_not_called()
 

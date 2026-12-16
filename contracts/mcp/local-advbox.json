@@ -587,7 +587,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Create a task on a lawsuit (date, hour, deadline, local, important/urgent, agenda, end date/hour). Attachments: base64 or savedAs names (attachmentFiles), max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Attachments require ADVBOX_UPLOAD_FOLDER. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
+      "description": "Create a task on a lawsuit (date, hour, deadline, local, important/urgent, agenda, end date/hour). Attachments: base64 or savedAs names (attachmentFiles), max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. Pass a stable one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false. Attach the complete file; never shorten a PDF to fit an inline attachment.",
       "inputSchema": {
         "$defs": {
           "Attachment": {
@@ -3356,7 +3356,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Edit a PENDING task; omitted fields stay (important/urgent, local, end and agenda settings are kept). IMPORTANT: ADVBOX replaces the task, so the result has a NEW postId (replacedPostId no longer exists). Existing attachments stay. Use expectComments to avoid editing the wrong task. Unremoved files go to removeErrors. If unconfirmed the error says the task MAY have been replaced: search the lawsuit's tasks before retrying. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
+      "description": "Edit a PENDING task; omitted fields stay (important/urgent, local, end and agenda settings are kept). IMPORTANT: ADVBOX replaces the task, so the result has a NEW postId (replacedPostId no longer exists). Existing attachments stay. If an edit fails, never create another task instead. Use expectComments to avoid editing the wrong task. Unremoved files go to removeErrors. If unconfirmed the error says the task MAY have been replaced: search the lawsuit's tasks before retrying. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false. Attach the complete file; never shorten a PDF to fit an inline attachment.",
       "inputSchema": {
         "$defs": {
           "Attachment": {
@@ -3429,6 +3429,30 @@
             ],
             "default": null,
             "description": "Replaces the whole comment; omit to keep."
+          },
+          "confirmedImportant": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only when an error asks: current Importante, checked by the user."
+          },
+          "confirmedUrgent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only when an error asks: current Urgente, checked by the user."
           },
           "date": {
             "anyOf": [
