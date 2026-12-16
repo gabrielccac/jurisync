@@ -1085,9 +1085,8 @@ def create_server(*, hosted: bool = False):
 
         return write(run, dryRun)
 
-    whole_file = " Attach the complete file; never shorten a PDF to fit an inline attachment." + (
-        " File on the user's computer, any size → advbox_upload_link → user opens the link and chooses the file → "
-        "savedAs names in attachmentFiles. Never base64 for it."
+    whole_file = " Attach the complete file, never an excerpt." + (
+        " File on the user's computer → advbox_upload_link → user sends it → savedAs in attachmentFiles; never base64."
         if hosted
         else ""
     )
