@@ -98,6 +98,7 @@ class CatalogField(_Strict):
     option_count: int | None = None  # how many options the portal showed (also for long lists)
     options_from: str | None = None  # where a long or dependent list is read (a tool or the portal's lookup)
     accepts_unique_excerpt: bool = False
+    include_in_example: bool = Field(default=True, exclude=True)
     observed_options: ObservedOptions | None = None
     suggestions: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     status: Status
@@ -256,7 +257,11 @@ def _example_value(field: CatalogField) -> Any:
 
 def _usable(catalog: PortalCatalog, field_id: str) -> CatalogField | None:
     field = catalog.field(field_id)
-    return field if field is not None and field.status not in (READ_ONLY | {"pendente"}) else None
+    return (
+        field
+        if field is not None and field.include_in_example and field.status not in (READ_ONLY | {"pendente"})
+        else None
+    )
 
 
 def _example_fields(catalog: PortalCatalog, prefix: str, keys: Iterable[str]) -> dict[str, Any]:

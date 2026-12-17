@@ -100,11 +100,12 @@ def next_action(
             reason="Não se sabe o que o portal registrou; confira no portal antes de qualquer nova tentativa.",
         )
     if state == "needs_human":
-        reason = (
-            found.next_step
-            if found is not None and found.code == "filing_process_outside_portfolio"
-            else "O rascunho no portal precisa de conferência manual antes de retomar."
-        )
+        if found is not None and found.code == "filing_process_outside_portfolio":
+            reason = found.next_step
+        elif found is not None and found.details:
+            reason = "O preparo parou por motivos identificados; siga o próximo passo de cada item de issue.details."
+        else:
+            reason = "O rascunho no portal precisa de conferência manual antes de retomar."
         return NextAction(
             action="manual_portal_fix",
             owner="user",

@@ -6,6 +6,7 @@ from typing import Any
 from bs4 import BeautifulSoup, Tag
 
 from jurisync.connectors.pje import jsf
+from jurisync.connectors.pje.filing.parsing import reference_inputs
 from jurisync.connectors.pje.filing.plan import Classification
 from jurisync.connectors.pje.filing.profiles import (
     READ_CLASSIFICATION,
@@ -43,6 +44,7 @@ class ClassificationStep:
                 raise ValueError("The filing profile is another portal's")
             readonly = profile.classification_combos
         self.combos = check_combos(combos) if combos is not None else readonly
+        self.profile = profile
         self.reference_control = profile.reference_control if profile is not None else None
         self.selected: dict[str, str] = {}
 
@@ -78,11 +80,18 @@ class ClassificationStep:
             soup = BeautifulSoup(html, "html.parser")
             self.selected[attribute] = shown
             options.update({key: shown, count_key: len(jsf.option_labels(selector))})
+        if (
+            creating
+            and not reference
+            and self.profile
+            and self.profile.requires_reference(self.selected["judicial_class"])
+        ):
+            raise InputError("processo.processo_referencia: esta classe exige o CNJ do processo de referência.")
         self._reference(soup, fields, reference, creating=creating)
         return fields, include, options
 
     def _reference(self, soup: BeautifulSoup, fields: dict[str, str], reference: str | None, *, creating: bool) -> None:
-        controls = soup.select(f'input[name$=":{self.reference_control}"]') if self.reference_control else []
+        controls = reference_inputs(soup, self.reference_control)
         if len(controls) > 1:
             raise InputError("processo.processo_referencia: o PJe mostrou mais de um campo de referência.")
         control = controls[0] if controls else None
@@ -91,7 +100,12 @@ class ClassificationStep:
             if (
                 creating
                 and control is not None
-                and (control.has_attr("required") or isinstance(label, Tag) and "*" in label.get_text())
+                and (
+                    control.has_attr("required")
+                    or control.get("aria-required") == "true"
+                    or isinstance(label, Tag)
+                    and "*" in label.get_text()
+                )
             ):
                 raise InputError("processo.processo_referencia: esta classe exige o CNJ do processo de referência.")
             return

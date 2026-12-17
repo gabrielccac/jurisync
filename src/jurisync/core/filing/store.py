@@ -23,6 +23,7 @@ references, and events only carry codes from fixed vocabularies, declared phases
 
 import hashlib
 import json
+import logging
 import re
 import secrets
 import sqlite3
@@ -43,11 +44,13 @@ from jurisync.core.filing.models import (
     FILING_STATES,
     ISSUE_NEXT_STEPS,
     ITEM_KINDS,
+    MAX_ISSUE_DETAILS,
     EventStatus,
     FilingDraft,
     FilingEvent,
     FilingInput,
     FilingIssue,
+    FilingIssueDetail,
     FilingItemCount,
     FilingNeedsHuman,
     FilingRequestSnapshot,
@@ -61,6 +64,8 @@ from jurisync.core.filing.models import (
     Slug,
     StoredFilingInput,
 )
+
+log = logging.getLogger(__name__)
 
 Clock = Callable[[], float]
 # Events kept per job; older ones are dropped. The audit keeps every transition.
@@ -230,22 +235,56 @@ def iso(timestamp: float) -> str:
     return datetime.fromtimestamp(timestamp, UTC).isoformat(timespec="seconds")
 
 
-def issue(code: str, *, retryable: bool = False, owner: Owner = "agent", ref: str | None = None) -> FilingIssue:
-    return FilingIssue(code=code, retryable=retryable, owner=owner, ref=ref)
+def issue(
+    code: str,
+    *,
+    retryable: bool = False,
+    owner: Owner = "agent",
+    ref: str | None = None,
+    details: tuple[FilingIssueDetail, ...] = (),
+) -> FilingIssue:
+    return FilingIssue(code=code, retryable=retryable, owner=owner, ref=ref, details=details)
+
+
+def _review_details(error: BaseException) -> tuple[FilingIssueDetail, ...]:
+    """The error's details that pass validation again. A bad one is dropped: it must never change the job's outcome."""
+    if not isinstance(error, FilingNeedsHuman) or error.code != FilingNeedsHuman.code:
+        return ()
+    kept: dict[FilingIssueDetail, None] = {}
+    for item in error.details:
+        try:
+            if not isinstance(item, FilingIssueDetail):
+                raise TypeError
+            kept[FilingIssueDetail.model_validate(item)] = None
+        except (TypeError, ValidationError):
+            log.warning("filing issue detail dropped: not a known review reason")
+    return tuple(kept)[:MAX_ISSUE_DETAILS]
 
 
 def issue_from(error: BaseException, *, ref: str | None = None) -> FilingIssue:
     """The issue of a failure: its stable code (when known), whether retrying helps and who resolves it.
 
     Neither the message nor the error's own next step is kept: either may quote the portal or carry custom text. The
-    next step comes from ``ISSUE_NEXT_STEPS`` for the code; an unknown code becomes ``unexpected``.
+    next step comes from ``ISSUE_NEXT_STEPS`` for the code; an unknown code becomes ``unexpected``. The only specifics
+    kept are the ``FilingIssueDetail`` of a ``FilingNeedsHuman``, which hold codes and opaque references.
     """
     code = getattr(error, "code", None)
     if not isinstance(code, str) or code not in ISSUE_NEXT_STEPS or code == "unexpected":
         return issue("unexpected", owner="support", ref=ref)
     actor = getattr(error, "actor", "agent")
     owner: Owner = "agent" if actor == "agent" else "user" if actor == "user" else "support"
-    return issue(code, retryable=getattr(error, "retryable", False) is True, owner=owner, ref=ref)
+    return issue(
+        code,
+        retryable=getattr(error, "retryable", False) is True,
+        owner=owner,
+        ref=ref,
+        details=_review_details(error),
+    )
+
+
+def _issue_json(found: FilingIssue) -> str:
+    """Defaults are left out, so a version from before ``details`` still reads an issue that has none."""
+    return found.model_dump_json(exclude_defaults=True)
 
 
 _RECOVERY_ISSUES = {
@@ -1080,7 +1119,7 @@ class LocalFilingStore:
             job_id,
             now,
             state=target,
-            issue_json=found.model_dump_json() if found else None,
+            issue_json=_issue_json(found) if found else None,
             **self._cleared(row, now, **progress),
         )
 
@@ -1176,7 +1215,7 @@ class LocalFilingStore:
                     now,
                     state="preparing_failed",
                     remote_draft_id=remote_draft_id,
-                    issue_json=_RECOVERY_ISSUES["preparing_failed"].model_dump_json(),
+                    issue_json=_issue_json(_RECOVERY_ISSUES["preparing_failed"]),
                 )
         except sqlite3.IntegrityError:
             raise InputError("Este rascunho do portal já está vinculado a outro protocolo.") from None
@@ -1284,7 +1323,7 @@ class LocalFilingStore:
                     job_id,
                     now,
                     state=target,
-                    issue_json=found.model_dump_json(),
+                    issue_json=_issue_json(found),
                     lease_owner=None,
                     lease_token=None,
                     lease_until=None,

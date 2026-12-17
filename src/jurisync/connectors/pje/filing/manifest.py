@@ -78,6 +78,7 @@ class ListedDocument:
 class Listing:
     rows: tuple[ListedDocument, ...]
     complete: bool  # False: the grid is paged or partial, so an absence proves nothing
+    filing_blocked: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,7 @@ class DocumentMatch:
     complete: bool
     proven: tuple[int, ...] = ()  # items whose row's numeroDocumento is the SHA-1 of their bytes
     listed: int = 0  # rows the grid showed, whatever they matched
+    filing_blocked: bool = False
 
     def of(self, state: ItemState) -> list[int]:
         return [index for index, found in self.states.items() if found == state]
@@ -252,4 +254,6 @@ class DocumentManifest:
             and listing.rows[rows[item.index]].digest == hashlib.sha1(item.content, usedforsecurity=False).hexdigest()
         )
         ordered = positions == sorted(positions)
-        return DocumentMatch(states, rows, extras, ordered, listing.complete, proven, len(listing.rows))
+        return DocumentMatch(
+            states, rows, extras, ordered, listing.complete, proven, len(listing.rows), listing.filing_blocked
+        )

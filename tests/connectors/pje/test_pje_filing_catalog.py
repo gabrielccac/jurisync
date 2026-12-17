@@ -31,6 +31,29 @@ def test_every_observed_control_is_a_field_or_ignored_and_never_two(portal):
     assert catalog.build_catalog(portal).fields
 
 
+@pytest.mark.parametrize("portal", PORTALS)
+def test_all_draft_tabs_and_poles_are_accounted_for(portal):
+    controls = catalog.observed(portal)["controls"]
+    found, _, _ = catalog.classify(controls)
+    screens = {control["screen"] for group in found.values() for control in group}
+    tabs = {"form", "assunto", "tabPartes", "processoPrioridadeProcesso", "novoAnexo", "informativo"}
+    observed_tabs = {c["screen"][4:] for c in controls if c["screen"].startswith("tab:")}
+    assert not observed_tabs - tabs
+    # Informativo has only the deletion modal on these captures. TJMG also lacks the party panel.
+    gaps = {"trf1-1g": {"informativo"}, "trf5-1g": {"informativo"}, "tjmg-pje-1g": {"tabPartes", "informativo"}}
+    assert {tab for tab in tabs if f"tab:{tab}" not in screens} == gaps.get(portal, set())
+    # These inventories did not open every pole. Count only actual controls, never inferred catalog fields.
+    missing = {
+        "tjdft-1g": {"passivo", "outros"},
+        "tjdft-2g": {"outros"},
+        "tjmg-pje-1g": {"outros"},
+        "trf3-1g": {"passivo", "outros"},
+        "trf5-tru": {"passivo", "outros"},
+    }
+    poles = {screen.split(":")[1] for screen in screens if screen.startswith("parte:")}
+    assert {"ativo", "passivo", "outros"} - poles == missing.get(portal, set())
+
+
 def test_a_new_control_in_the_portal_stops_the_catalog_until_it_is_classified():
     controls = [{"screen": "tab:processoPrioridadeProcesso", "control": "novoCampoDoTribunal", "kind": "radio"}]
     assert catalog.classify(controls)[1] == ["tab:processoPrioridadeProcesso#novoCampoDoTribunal"]
@@ -142,8 +165,10 @@ def test_second_degree_classification_has_the_reference_and_typical_classes(port
     assert all(
         field.status in ("preenche", "do portal", "bloqueado")
         for field in model.fields
-        if field.id != "representante.tipo"
+        if field.id not in {"representante.tipo", "parte.orgao_publico_nome"}
     )
+    lookup = model.field("parte.orgao_publico_nome")
+    assert lookup is not None and lookup.status == ("parcial" if portal == "trf1-2g" else "preenche")
     reference = model.field("processo.processo_referencia")
     assert reference is not None and reference.status == "preenche" and not reference.required
     classes = model.field("processo.classe")
@@ -159,11 +184,13 @@ def test_what_differs_between_portals_comes_from_the_portal():
     assert trf1.field("processo.juizo_100_digital") is not None and trf5.field("processo.juizo_100_digital") is None
     assert "Ente ou autoridade" in trf5.field("parte.tipo_pessoa").options  # type: ignore[union-attr]
     assert "PERITO" in trf1.field("parte.papel_outros").options  # type: ignore[union-attr]
+    reference = trf5.field("processo.processo_referencia")
+    assert reference is not None and reference.status == "parcial" and not reference.required
     assert all(
         field.status in ("preenche", "do portal", "bloqueado")
         for model in (trf1, trf5)
         for field in model.fields
-        if field.id != "representante.tipo"
+        if field.id != "representante.tipo" and field is not reference
     )
 
 

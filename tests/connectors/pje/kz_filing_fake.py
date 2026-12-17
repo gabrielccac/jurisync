@@ -213,6 +213,13 @@ class FakeKz:
         return Response(404, {"codigoErro": "404", "mensagem": "API solicitada não existe"})
 
     def get(self, path: str, params: dict) -> Response:
+        if path == "/escritoriosadvocacia/responsaveis/enderecos":
+            return Response(200, [{"id": 1}])
+        if path == "/dominio/competencias":
+            assert params["conflitoCompetencia"] == "true" and int(params["idProcesso"]) in self.drafts
+            return Response(200, [{"id": 1}])
+        if path.endswith("/partes/possuientespublicos"):
+            return Response(200, False)
         if path == "/dominio/jurisdicoes":
             return Response(200, JURISDICTIONS)
         if re.fullmatch(r"/dominio/classesjudiciais/jurisdicao/\d+", path):
@@ -259,7 +266,8 @@ class FakeKz:
             return Response(200, self.disabilities.get(int(match[1]), []))
         if path.startswith("/pessoas/fisicas/cpf/"):
             document = path.split("/")[-1]
-            other = next((row for row in self.lawyers.values() if row["cpf"] == document), None)
+            known = [*self.lawyers.values(), *(row for row in self.people.values() if row["id"] != AUTHOR["id"])]
+            other = next((row for row in known if row.get("cpf") == document), None)
             if other:
                 return Response(200, other)
             return Response(500, text="Pessoa física não encontrada")  # TRT5's answer to an unregistered CPF
@@ -281,7 +289,8 @@ class FakeKz:
         if path == "/pessoas/juridicas":
             if "esfera" in params:
                 assert params["esfera"] == "F" and params["tipoEntidade"] == "A"
-            return Response(200, [DEFENDANT] if params.get("cnpj") == DEFENDANT["cnpj"] else [])
+            wanted = params.get("cnpj")
+            return Response(200, [row for row in self.companies.values() if wanted and row.get("cnpj") == wanted])
         match = re.fullmatch(r"/pessoas/fisicas/advogados/(\d+)", path)
         if match and int(match[1]) in self.lawyers:
             return Response(200, self.lawyers[int(match[1])])
@@ -433,7 +442,16 @@ class FakeKz:
 
     def lawyer(self, person: int) -> dict:
         row = self.lawyers.get(person) or LAWYER
-        return {"idPessoa": person, "status": "A", "tipo": "ADVOGADO", "cpf": row["cpf"], "nome": row["nome"]}
+        return {
+            "idPessoa": person,
+            "status": "A",
+            "tipo": "ADVOGADO",
+            "cpf": row["cpf"],
+            "nome": row["nome"],
+            "emails": ["advogado@example.test"],
+            "dddCelular": "00",
+            "numeroCelular": "000000000",
+        }
 
 
 class FakeCookies(dict):

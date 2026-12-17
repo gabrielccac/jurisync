@@ -132,9 +132,9 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `processo.materia` | Matéria (área do direito) | choice |  |  | DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO | preenche e confere |
-| `processo.jurisdicao` | Jurisdição | choice |  | `processo.materia` | Belo Horizonte, consulte `pje_list_filing_options` ou `generic options` com `--materia` | preenche e confere |
-| `processo.classe` | Classe judicial | choice |  | `processo.materia`, `processo.jurisdicao` | [CÍVEL] PROCEDIMENTO COMUM CÍVEL (7), consulte `pje_list_filing_options` ou `generic options` com `--materia` e `--jurisdicao` | preenche e confere |
+| `processo.materia` | Matéria (área do direito) | choice | sim |  | DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO | preenche e confere |
+| `processo.jurisdicao` | Jurisdição | choice | sim | `processo.materia` | Belo Horizonte, consulte `pje_list_filing_options` ou `generic options` com `--materia` | preenche e confere |
+| `processo.classe` | Classe judicial | choice | sim | `processo.materia`, `processo.jurisdicao` | [CÍVEL] PROCEDIMENTO COMUM CÍVEL (7), consulte `pje_list_filing_options` ou `generic options` com `--materia` e `--jurisdicao` | preenche e confere |
 | `processo.assuntos` | Assuntos (o primeiro é o principal) | lookup (lista) | sim | `processo.classe` | consulte `pje_search_filing_subjects` ou `generic options --run DIR --assunto` | preenche e confere: Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ. |
 | `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere |
 | `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |
@@ -185,6 +185,6 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `documento.arquivo` | Arquivo PDF | file (lista) |  |  |  | preenche e confere: Obrigatório para o formato Arquivo PDF e para anexos. |
-| `documento.tipo` | Tipo de documento | choice (lista) |  |  | Petição Inicial; PETIÇÃO INICIAL; Documento de Comprovação; Outros documentos, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` (tipos da petição principal) | preenche e confere |
+| `documento.tipo` | Tipo de documento | choice (lista) |  |  | Petição Inicial; PETIÇÃO INICIAL; Documento de Comprovação; Outros documentos, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` (tipos da petição principal) | preenche e confere: Obrigatório para anexos. Na principal, o padrão é Petição inicial. |
 | `documento.descricao` | Descrição | text (lista) |  |  |  | preenche e confere: no TRF5 e no TRF1, use o nome do arquivo sem `.pdf` na descrição de cada anexo. O PJe guarda assim. |
 | `documento.numero` | Número (opcional) | text (lista) |  |  |  | preenche e confere |

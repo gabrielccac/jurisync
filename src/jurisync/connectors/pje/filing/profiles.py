@@ -80,20 +80,31 @@ class PjeFilingProfile:
     reuse_draft_view: bool = False
     pending_grid_only_pagination: bool = False
     unassigned_active_label: str | None = None
-    reference_control: str | None = None
+    reference_control: str | tuple[str, ...] | None = None
     automatic_attorney_omits_oab: bool = False
     additional_active_roles: frozenset[str] = frozenset()
     additional_passive_roles: frozenset[str] = frozenset()
     incidental_classes: tuple[str, ...] = ()
+    reference_classes: tuple[str, ...] = ()
 
-    def incidental_class(self, label: str) -> str | None:
+    def requires_reference(self, label: str) -> bool:
+        """Classes on the regular form can require a CNJ without using Novo processo incidental."""
+        return (
+            self._matching_class(label, self.reference_classes) is not None or self.incidental_class(label) is not None
+        )
+
+    @staticmethod
+    def _matching_class(label: str, classes: tuple[str, ...]) -> str | None:
         wanted = folded(label)
-        for option in self.incidental_classes:
+        for option in classes:
             full = folded(option)
             title, _, code = full.rpartition(" (")
             if wanted in {full, title, code.removesuffix(")")}:
                 return option
         return None
+
+    def incidental_class(self, label: str) -> str | None:
+        return self._matching_class(label, self.incidental_classes)
 
     def __post_init__(self) -> None:
         if not self.portal or self.max_document_bytes <= 0 or self.page_capacity <= 0:
@@ -115,6 +126,7 @@ class PjeFilingProfile:
 
 TRF5_1G = PjeFilingProfile(
     portal="trf5-1g",
+    reference_control="processoReferenciaInput",
     max_document_bytes=10_000_000,
     page_capacity=20,
     supporting_description_mode="filename_stem",
@@ -124,6 +136,8 @@ TRF5_1G = PjeFilingProfile(
 
 TRF5_TRU = PjeFilingProfile(
     portal="trf5-tru",
+    reference_control=("processoReferenciaInput", "IdProcessoReferenciaSemMascaraSemValidacao"),
+    reference_classes=("AGRAVO DE INSTRUMENTO (202)",),
     max_document_bytes=10_000_000,
     page_capacity=20,
     supporting_description_mode="filename_stem",
@@ -133,6 +147,7 @@ TRF5_TRU = PjeFilingProfile(
 
 TJDFT_1G = PjeFilingProfile(
     portal="tjdft-1g",
+    reference_control="processoReferenciaInput",
     max_document_bytes=10_000_000,
     page_capacity=20,
     supporting_description_mode="filename_stem",
@@ -142,6 +157,7 @@ TJDFT_1G = PjeFilingProfile(
 
 TJDFT_2G = PjeFilingProfile(
     portal="tjdft-2g",
+    reference_classes=("AGRAVO DE INSTRUMENTO (202)", "AÇÃO RESCISÓRIA (47)"),
     max_document_bytes=10_000_000,
     page_capacity=20,
     supporting_description_mode="filename_stem",
@@ -173,6 +189,7 @@ TRF1_1G = PjeFilingProfile(
 # 20 linhas e paginação que só redesenha a grade, e página de erro no link após a exclusão.
 TJBA_1G = PjeFilingProfile(
     portal="tjba-1g",
+    reference_control="processoReferenciaInput",
     max_document_bytes=10_000_000,
     page_capacity=20,
     supporting_description_mode="filename_stem",
@@ -183,6 +200,10 @@ TJBA_1G = PjeFilingProfile(
 
 TJBA_2G = PjeFilingProfile(
     portal="tjba-2g",
+    reference_classes=(
+        "AGRAVO DE INSTRUMENTO (202)",
+        "AÇÃO RESCISÓRIA (47)",
+    ),
     max_document_bytes=10_000_000,
     page_capacity=20,
     supporting_description_mode="filename_stem",
@@ -197,6 +218,7 @@ TJBA_2G = PjeFilingProfile(
 
 TRF1_2G = PjeFilingProfile(
     portal="trf1-2g",
+    reference_classes=("AGRAVO DE INSTRUMENTO (202)",),
     max_document_bytes=10_000_000,
     page_capacity=20,
     supporting_description_mode="filename_stem",

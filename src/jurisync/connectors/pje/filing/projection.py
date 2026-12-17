@@ -119,6 +119,8 @@ def _process(
     )
     if len(priorities) == 1 and normalized_role(priorities[0]) == "nao":
         raise InputError("processo.prioridades: informe uma prioridade do PJe.")
+    if fields.get("segredo_justica_motivo") and fields.get("segredo_justica") is not True:
+        raise InputError("processo.segredo_justica_motivo: só se aplica com segredo de justiça marcado.")
     flags = []
     for key in sorted(set(fields) & {field_id.removeprefix("processo.") for field_id in FLAG_FIELDS}):
         value = fields.pop(key)
@@ -189,6 +191,11 @@ def _person(fields: dict[str, Any], party: Party, where: str, name: str, role: s
             continue
         rows = value if isinstance(value, list) else [value]
         required = set(binding.columns) - {"", "ativo"}
+        for at, row in enumerate(rows):
+            if isinstance(row, dict):
+                for column in sorted(required):
+                    if not str(row.get(column) or "").strip():
+                        raise InputError(f"parte.{key}.{column}: obrigatório em {where}.{key}[{at}].")
         if (
             kind == "A"
             or (kind == "J" and company_binding is None)
@@ -405,8 +412,8 @@ def plan_from_request(
     request = parse_request(data)
     classification, subjects, characteristics = _process(catalog, request.processo)
     profile = profile or profile_for(portal)
-    if profile.incidental_class(classification.judicial_class) and classification.reference_process is None:
-        raise InputError("processo.processo_referencia: informe o CNJ do processo de origem do incidente.")
+    if profile.requires_reference(classification.judicial_class) and classification.reference_process is None:
+        raise InputError("processo.processo_referencia: informe o CNJ do processo de origem para esta classe.")
     author, people, bodies, attorneys = _parties(catalog, request.partes, classification.judicial_class)
     documents = _documents(request, profile, base, resolve or (lambda path: None))
     plan = DraftPlan(

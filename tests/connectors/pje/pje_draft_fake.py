@@ -496,7 +496,9 @@ class FakeSession:
             # a page opened on another tab (Não Protocolados links open "form") has neither.
             return ""
         rows = "".join(
-            f'<tr class="rich-table-row"><td></td><td>{code}</td><td></td><td>{self.server.subjects[code]}</td><td>Não</td></tr>'
+            f'<tr class="rich-table-row"><td></td><td>{code}</td>'
+            f'<td><img src="/radio-button{"" if code == self.draft.subjects[0] else "-uncheck"}_16x16.png"/></td>'
+            f"<td>{self.server.subjects[code]}</td><td>Não</td></tr>"
             for code in self.draft.subjects
         )
         results = ""

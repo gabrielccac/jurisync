@@ -110,6 +110,13 @@
           "title": "Code",
           "type": "string"
         },
+        "details": {
+          "items": {
+            "$ref": "#/$defs/InitialFilingIssueDetail"
+          },
+          "title": "Details",
+          "type": "array"
+        },
         "next_step": {
           "title": "Next Step",
           "type": "string"
@@ -139,9 +146,53 @@
         "retryable",
         "owner",
         "next_step",
-        "ref"
+        "ref",
+        "details"
       ],
       "title": "InitialFilingIssue",
+      "type": "object"
+    },
+    "InitialFilingIssueDetail": {
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Fields",
+          "type": "array"
+        },
+        "item_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Item Ref"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "next_step": {
+          "title": "Next Step",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "item_ref",
+        "fields",
+        "message",
+        "next_step"
+      ],
+      "title": "InitialFilingIssueDetail",
       "type": "object"
     },
     "InitialFilingItemCount": {

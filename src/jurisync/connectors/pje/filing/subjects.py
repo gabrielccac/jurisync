@@ -14,7 +14,7 @@ from typing import Any
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.parsing import associated_codes, subject_rows
+from jurisync.connectors.pje.filing.parsing import associated_codes, subject_grid, subject_rows
 from jurisync.connectors.pje.filing.plan import Subject
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 from jurisync.core.errors import InputError
@@ -139,6 +139,9 @@ class SubjectsStep:
         """(codes on the draft, whether the list is complete). A read."""
         return associated_codes(self.t.open_tab(draft, TAB))
 
+    def inspect(self, draft: DraftRef) -> tuple[list[str], bool, str | None]:
+        return subject_grid(self.t.open_tab(draft, TAB))
+
     def ensure(self, draft: DraftRef, subjects: tuple[Subject, ...], on_item: Callable[[int, bool], None]) -> None:
         """Associate each subject the draft lacks; ``on_item(position, added)`` after each one."""
         t = self.t
@@ -151,6 +154,8 @@ class SubjectsStep:
             if not complete:
                 raise Inconclusive("PJe showed only part of the draft's subjects")
             html, choice = self._find(html, subject)
+            if position == 1 and choice.complementary:
+                raise InputError("processo.assuntos: o primeiro assunto não pode ser complementar.")
             html = t.ajax(t.update_url, jsf.form_fields(html, choice.form), choice.container, choice.action, read=False)
             if subject.code not in associated_codes(html)[0]:
                 raise RuntimeError("PJe did not show the subject on the draft")

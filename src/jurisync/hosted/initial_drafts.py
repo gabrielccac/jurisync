@@ -32,6 +32,7 @@ from jurisync.core.contracts import (
     InitialFilingAction,
     InitialFilingEvent,
     InitialFilingIssue,
+    InitialFilingIssueDetail,
     InitialFilingJob,
     InitialFilingOptionsPage,
     InitialFilingPortals,
@@ -52,6 +53,7 @@ from jurisync.core.errors import (
 from jurisync.core.filing import (
     ArtifactRef,
     AsyncPreparationAdapter,
+    FilingIssue,
     FilingRejected,
     FilingRequestSnapshot,
     FilingRunner,
@@ -572,6 +574,28 @@ def job_reply(status: FilingStatusSnapshot) -> InitialFilingJob:
     return {"jobId": status.job_id, "status": status.state}
 
 
+def issue_reply(found: FilingIssue) -> InitialFilingIssue:
+    """The issue with each detail's fixed text, resolved from its code."""
+    answer = found.model_dump(mode="json")
+    # Old snapshots pin the engine's next_step. Hosted has no human-resolution endpoint.
+    if found.code == "filing_needs_human":
+        answer["next_step"] = (
+            "Confira os detalhes e peça ao advogado para revisar o pedido e eventual rascunho no portal. "
+            "A retomada está bloqueada. Para corrigir o pedido, use um novo job após conferir o anterior."
+        )
+    answer["details"] = [
+        InitialFilingIssueDetail(
+            code=item.code,
+            item_ref=item.item_ref,
+            fields=list(item.fields),
+            message=item.message,
+            next_step=item.next_step,
+        )
+        for item in found.details
+    ]
+    return cast(InitialFilingIssue, answer)
+
+
 def status_reply(status: FilingStatusSnapshot) -> InitialFilingStatus:
     answer: InitialFilingStatus = {
         **job_reply(status),
@@ -580,7 +604,7 @@ def status_reply(status: FilingStatusSnapshot) -> InitialFilingStatus:
         "progress": cast(InitialFilingProgress, status.progress.model_dump(mode="json")),
         "events": [],
         "nextSinceSeq": status.next_since_seq,
-        "issue": cast(InitialFilingIssue, status.issue.model_dump(mode="json")) if status.issue else None,
+        "issue": issue_reply(status.issue) if status.issue else None,
         "nextAction": cast(InitialFilingAction, status.next_action.model_dump(mode="json")),
     }
     events = [cast(InitialFilingEvent, event.model_dump(mode="json")) for event in status.events]

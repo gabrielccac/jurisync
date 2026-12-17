@@ -28,6 +28,7 @@ from jurisync.connectors.pje.auth.metrics import login_requests
 from jurisync.connectors.pje.auth.record import logged_in_holder
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.author import AuthorStep
+from jurisync.connectors.pje.filing.catalog import CONDITIONAL_REFERENCE_PORTALS
 from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.documents import DocumentsNeedReview, DocumentsStep
@@ -146,7 +147,7 @@ class Inspection:
 
     @property
     def areas(self) -> dict[str, Status]:
-        return {
+        areas: dict[str, Status] = {
             "listed": self.listed,
             "classification": self.classification,
             "subjects": self.subjects,
@@ -154,6 +155,9 @@ class Inspection:
             "characteristics": self.characteristics,
             "documents": self.documents,
         }
+        if self.match and self.match.filing_blocked and all(value == "verified" for value in areas.values()):
+            areas["informativo"] = "needs_review"
+        return areas
 
     @property
     def status(self) -> Status:
@@ -533,7 +537,12 @@ class PjeFilingAdapter:
                 ) from None
             context.emit_event("create_draft", "item_done", item_ref="draft-01")
             t.open_draft(draft)
-            if self.profile.reference_control or draft.incidental:
+            # Keep the immediate reread on profiles with an observed reference control.
+            # On conditional profiles the final verification suffices when no CNJ was supplied.
+            observed_reference = (
+                self.profile.reference_control and self.profile.portal not in CONDITIONAL_REFERENCE_PORTALS
+            )
+            if observed_reference or plan.classification.reference_process or draft.incidental:
                 self._check_classification(plan, t, draft, step.selected)
         return draft, step.selected
 
@@ -862,13 +871,13 @@ class PjeFilingAdapter:
                 if self._classification_matches(plan, t, shown, selected)
                 else "needs_review"
             )
-        codes, complete = SubjectsStep(t).read(draft)
+        codes, complete, primary = SubjectsStep(t).inspect(draft)
         wanted = {subject.code for subject in plan.subjects}
         subjects: Status = (
             "inconclusive"
-            if not complete
+            if not complete or (codes and primary is None)
             else "needs_review"
-            if set(codes) - wanted or len(codes) != len(set(codes))
+            if set(codes) - wanted or len(codes) != len(set(codes)) or (codes and primary != plan.subjects[0].code)
             else "verified"
             if wanted <= set(codes)
             else "missing"
@@ -1019,6 +1028,8 @@ class PjeFilingAdapter:
         for area, status in found.areas.items():
             if status != "verified":
                 log.info("PJe draft check: %s is %s", area, status)
+        if "informativo" in found.areas:
+            raise FilingNeedsHuman("O PJe desabilitou Protocolar. Confira as pendências na aba Protocolar inicial.")
         if found.status == "inconclusive":
             raise Inconclusive("PJe did not show the whole draft")
         if found.status != "verified":

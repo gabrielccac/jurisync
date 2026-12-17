@@ -233,6 +233,7 @@ def test_second_degree_mandamus_checks_reference_act_and_authority(files, monkey
 
     result = run.run_stage("create-fill", args("create-fill", data, files), login=login)
     assert not result["problems"] and result["checks"]["passivo.parte.autoridade"]
+    assert all(result["checks"][field] for field in LABOR_FIELDS)
     options = run.options(key, inventory["capital"], "105", None, login=login)
     assert {row["id"]: row["requerProcessoReferenciaCodigo"] for row in options["classes"]}[105] == "FC"
     assert options["tiposAto"] == ["Judicial", "Administrativo"]
@@ -337,6 +338,7 @@ def test_generic_fill_verify_and_live_options_through_fake(files, monkeypatch, k
     assert portal.calls == []
     result = run.run_stage("create-fill", args("create-fill", data, files), login=login)
     assert all(result["checks"].values()) and result["draftId"] == str(DRAFT_ID)
+    assert all(result["checks"][field] for field in LABOR_FIELDS)
     writes = portal.writes()
     assert not any("assinatura" in path or "protocolo" in path for _, path in writes)
     assert not any("/pessoas/" in path or "porParteAdvogados" in path for _, path in writes)
@@ -456,9 +458,11 @@ def test_labor_tab_is_checked_on_the_reread_when_the_portal_drops_it(files):
         run.run_stage("create-fill", args("create-fill", request(), files), login=lambda _: portal.session())
 
 
-@pytest.mark.parametrize("field", LABOR_FIELDS)
-def test_labor_tab_is_required_before_any_login(files, field):
-    data = request()
+@pytest.mark.parametrize("key", sorted(catalog.PORTALS))
+@pytest.mark.parametrize("field", ("processo.estado", "processo.municipio", "processo.atividade_economica"))
+def test_labor_tab_is_required_before_any_login(files, field, key):
+    data = catalog.observed(key).get("exemplo", request())
+    data["portal"] = key
     del data["processo"][field.removeprefix("processo.")]
     with pytest.raises(InputError, match=field):
         run.run_stage("create-fill", args("create-fill", data, files), login=lambda _: pytest.fail("fez login"))
@@ -606,7 +610,13 @@ def test_registration_without_tax_document_and_authority_are_reread(files):
         sem_cnpj=True,
         nome="Ré Sem CNPJ Fictícia",
         data_abertura_sem_cnpj="2000-01-01",
-        documento_identificacao={"outro": True, "tipo": "RG", "numero": "INV000", "nome": "Ré Sem CNPJ Fictícia"},
+        documento_identificacao={
+            "outro": True,
+            "tipo": "RG",
+            "numero": "INV000",
+            "nome": "Ré Sem CNPJ Fictícia",
+            "data_expedicao": "2020-01-01",
+        },
     )
     data["partes"].append(
         {
@@ -650,3 +660,85 @@ def test_advogados_are_selected_and_reread_in_each_requested_pole(files):
     assert result["checks"]["advogado"] and result["checks"]["passivo.advogado"]
     passive = portal.drafts[DRAFT_ID]["parties"]["PASSIVO"][0]
     assert [row["idPessoa"] for row in passive["representantes"]] == [other["id"]]
+
+
+@pytest.mark.parametrize("amount", ["0,99", "10.000,01", "10.000.000.000,00"])
+def test_claim_outside_class_or_database_limits_never_creates_a_draft(files, monkeypatch, amount):
+    data, portal = request(), FakeKz()
+    data["processo"]["valor_causa"] = amount
+    data["processo"]["classe"] = CLASSES[1]["descricao"]
+    for key, value in {"controlaValorCausa": True, "pisoValorCausa": 1, "tetoValorCausa": 10000}.items():
+        monkeypatch.setitem(CLASSES[1], key, value)
+    with pytest.raises(InputError, match="processo.valor_causa"):
+        run.run_stage("create-fill", args("create-fill", data, files), login=lambda _: portal.session())
+    assert not portal.writes()
+
+
+@pytest.mark.parametrize(
+    "missing", [("emails",), ("dddCelular",), ("numeroCelular",), ("emails", "dddCelular", "numeroCelular")]
+)
+def test_digital_court_checks_missing_lawyer_contacts_on_reread(files, missing):
+    portal = FakeKz()
+    run.run_stage("create-fill", args("create-fill", request(), files), login=lambda _: portal.session())
+    lawyer = portal.drafts[DRAFT_ID]["parties"]["ATIVO"][0]["representantes"][0]
+    for key in missing:
+        del lawyer[key]
+    report = run.run_stage("verify", args("verify", request(), files), login=lambda _: portal.session())
+    assert report["problems"] == ["advogado.email_e_celular"]
+
+
+@pytest.mark.parametrize("missing", ["nome", "data_expedicao"])
+def test_alternate_document_requires_name_and_issue_date_before_login(files, missing):
+    data = request()
+    party = data["partes"][1]
+    party.pop("cnpj")
+    party.update(
+        sem_cnpj=True,
+        data_abertura_sem_cnpj="2000-01-01",
+        documento_identificacao={
+            "outro": True,
+            "tipo": "RG",
+            "numero": "INV000",
+            "nome": party["nome"],
+            "data_expedicao": "2020-01-01",
+        },
+    )
+    del party["documento_identificacao"][missing]
+    with pytest.raises(InputError, match=f"parte.documento_identificacao.{missing}"):
+        run.run_stage("create-fill", args("create-fill", data, files), login=lambda _: pytest.fail("fez login"))
+
+
+@pytest.mark.parametrize(
+    ("path", "field"),
+    [
+        ("/escritoriosadvocacia/responsaveis/enderecos", "advogado.endereco"),
+        ("/dominio/competencias", "processo.competencia"),
+    ],
+)
+def test_missing_portal_requirement_prevents_ready(files, monkeypatch, path, field):
+    portal = FakeKz()
+    original = portal.get
+    monkeypatch.setattr(portal, "get", lambda url, params: Response(200, []) if url == path else original(url, params))
+    with pytest.raises(FilingNeedsHuman, match=field):
+        run.run_stage("create-fill", args("create-fill", request(), files), login=lambda _: portal.session())
+
+
+@pytest.mark.parametrize("public", [True, False])
+def test_ordinary_claim_limits_depend_on_actual_public_entity(files, monkeypatch, public):
+    portal = FakeKz()
+    original = portal.get
+    monkeypatch.setitem(CLASSES[0], "controlaValorCausa", True)
+    monkeypatch.setitem(CLASSES[0], "pisoValorCausa", 20000)
+    monkeypatch.setattr(
+        portal,
+        "get",
+        lambda url, params: (
+            Response(200, public) if url.endswith("/partes/possuientespublicos") else original(url, params)
+        ),
+    )
+    create = args("create-fill", request(), files)
+    if public:
+        assert not run.run_stage("create-fill", create, login=lambda _: portal.session())["problems"]
+    else:
+        with pytest.raises(InputError, match="processo.valor_causa"):
+            run.run_stage("create-fill", create, login=lambda _: portal.session())

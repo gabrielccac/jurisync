@@ -39,7 +39,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (Leitura autenticada da autuação do Tribunal e da TRU do TRF5 e das seis abas na classe Produção Antecipada de Provas em 2026-12-10.). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 39 (24 preenche e confere, 1 ainda não, 14 bloqueado).
+Família: `pje-jsf`. Campos: 40 (25 preenche e confere, 1 ainda não, 14 bloqueado).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -94,6 +94,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
         "nome": "NOME QUE O PORTAL MOSTRA"
       }
     ],
+    "processo_referencia": "0000001-00.2026.8.05.0001",
     "justica_gratuita": false,
     "tutela_liminar": false,
     "valor_causa": "1.000,00",
@@ -137,6 +138,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `processo.jurisdicao` | Jurisdição | choice | sim | `processo.materia` | TRF5; TRU, consulte `pje_list_filing_options` ou `generic options` com `--materia` | preenche e confere |
 | `processo.classe` | Classe judicial | choice | sim | `processo.materia`, `processo.jurisdicao` | até 41 opções, consulte `pje_list_filing_options` ou `generic options` com `--materia` e `--jurisdicao` | preenche e confere |
 | `processo.assuntos` | Assuntos (o primeiro é o principal) | lookup (lista) | sim | `processo.classe` | consulte `pje_search_filing_subjects` ou `generic options --run DIR --assunto` | preenche e confere: Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ. |
+| `processo.processo_referencia` | Processo referência (CNJ) | text |  | `processo.classe` |  | preenche e confere: Na jurisdição TRF5 em 16/12/2026, o Agravo de Instrumento (202) exigiu o CNJ. A Ação Rescisória (47) e o Mandado de Segurança Cível (120) exibiram referência facultativa. A gravação do número foi testada apenas no simulador. |
 | `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere |
 | `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |
 | `processo.valor_causa` | Valor da causa (R$) | money | sim |  |  | preenche e confere |
@@ -182,7 +184,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `documento.arquivo` | Arquivo PDF | file (lista) |  |  |  | preenche e confere: Obrigatório para o formato Arquivo PDF e para anexos. |
-| `documento.tipo` | Tipo de documento | choice (lista) | sim |  | 141 opções, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` (tipos da petição principal) | preenche e confere |
+| `documento.tipo` | Tipo de documento | choice (lista) | sim |  | 141 opções, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` (tipos da petição principal) | preenche e confere: Obrigatório para anexos. Na principal, o padrão é Petição inicial. |
 | `documento.descricao` | Descrição | text (lista) |  |  |  | preenche e confere: Na validação, o anexo manteve como descrição o nome do arquivo sem `.pdf`. |
 | `documento.numero` | Número (opcional) | text (lista) |  |  |  | preenche e confere |
 | `documento.sigiloso` | Documento sigiloso | boolean (lista) |  |  |  | preenche e confere |

@@ -17,8 +17,10 @@ from jurisync.connectors.pje.kz_filing.api import KzFilingApi
 from jurisync.core import contracts, credentials, responses
 from jurisync.core.artifacts import ArtifactStore
 from jurisync.core.filing import (
+    REVIEW_REASONS,
     ArtifactRef,
     FilingCapabilities,
+    FilingIssueDetail,
     FilingNeedsHuman,
     FilingRequestSnapshot,
     LocalFilingStore,
@@ -65,6 +67,7 @@ class FakeDraftAdapter:
         self.started = threading.Event()
         self.proceed = threading.Event()
         self.proceed.set()
+        self.conflict = None
 
     def phases(self, _spec):
         return ("create_draft", "documents")
@@ -80,6 +83,8 @@ class FakeDraftAdapter:
                 context.bind_remote_draft("812", LOCATOR)
                 self.bound.append(spec.tenant)
                 context.record_phase_done("create_draft", "a" * 64)
+            if self.conflict is not None:
+                raise self.conflict
             assert context.remote_draft_locator == LOCATOR
             context.record_phase_done("documents", "b" * 64)
 
@@ -452,6 +457,31 @@ class InitialDraftsTest(OfficeCase):
             self.grant(allow=False)
             self.refuse(send_a, "get_inicial", {"job_id": first["jobId"]}, "not_enabled")
         self.assertCountEqual(self.logins, [("office-a", PORTAL, "office-a"), ("office-b", PORTAL, "office-b")])
+
+    def test_needs_human_reason_reaches_the_status_and_keeps_the_guards(self):
+        self.grant()
+        self.fake[PORTAL].conflict = FilingNeedsHuman(
+            "Pessoa Fictícia Sigilosa diverge no portal",
+            details=[FilingIssueDetail(code="nome_divergente", item_ref="party-active-01", fields=("parte.nome",))],
+        )
+        with TestClient(self.app, base_url=BASE) as client:
+            token, send = self.connect(client)
+            job = self.ok(send, "create_inicial", self.upload_args(client, token), contracts.InitialFilingJob)
+            args = {"job_id": job["jobId"]}
+            status = self.wait_for_status(send, job["jobId"], "needs_human")
+            [detail] = status["issue"]["details"]
+            self.assertIn("retomada está bloqueada", status["issue"]["next_step"])
+            self.assertEqual(
+                (detail["code"], detail["item_ref"], detail["fields"]),
+                ("nome_divergente", "party-active-01", ["parte.nome"]),
+            )
+            self.assertEqual((detail["message"], detail["next_step"]), REVIEW_REASONS["nome_divergente"])
+            self.assertNotIn("Sigilosa", str(status))
+            refused = self.refuse(send, "resume_inicial", args, "filing_needs_human")
+            self.assertNotIn("Sigilosa", refused)
+            deleted = self.ok(send, "delete_inicial", args, contracts.InitialFilingJob)
+            self.assertEqual(deleted["status"], "deleted")
+        self.assertEqual(self.fake[PORTAL].deletions, [("office-a", "812")])
 
     def test_restart_recovers_bound_checkpoint_and_quarantines_unbound_creation(self):
         self.grant()

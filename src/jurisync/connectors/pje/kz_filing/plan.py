@@ -221,7 +221,10 @@ def claim_cents(value: Any) -> int:
     """``"10.000,00"`` in cents; a JSON number is refused (a float cannot carry cents exactly)."""
     if not isinstance(value, str) or not CLAIM_VALUE.match(value.strip()):
         raise InputError('valorCausa deve estar no formato brasileiro, por exemplo "10.000,00".')
-    return int(digits(value))
+    amount = digits(value).lstrip("0") or "0"
+    if len(amount) > 12:
+        raise InputError("processo.valor_causa: o máximo no PJe-JT é R$ 9.999.999.999,99.")
+    return int(amount)
 
 
 def check_fields(groups: Any) -> None:

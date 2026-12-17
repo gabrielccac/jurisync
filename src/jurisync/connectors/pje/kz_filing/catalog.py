@@ -332,6 +332,14 @@ def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
                 note = f"Filtro {binding.path} em GET /pessoas/juridicas. Use {labels}. Confira o ente no polo."
             if resource == REGISTRATION:
                 note = "Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo."
+            if field_id == "parte.documento_identificacao.outro":
+                note += (
+                    " Informe tipo, número, nome e data de expedição. Se o tipo exigir, inclua órgão expedidor e UF."
+                )
+            if field_id == "processo.valor_causa":
+                note += " Máximo de R$ 9.999.999.999,99. Confira os limites da classe e a exceção para ente público no rito ordinário."
+            if field_id == "processo.juizo_100_digital":
+                note += " Confira o e-mail e o celular com DDD dos advogados do polo ativo e o endereço do responsável no PJe."
         elif field_id in FILLED or field_id == REGISTRATION_REASON:
             status, note = "preenche", NOTES.get(field_id, PARTIAL.get(field_id, ""))
         elif field_id in PARTIAL:

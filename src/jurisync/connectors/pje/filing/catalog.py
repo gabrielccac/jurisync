@@ -238,6 +238,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "choice",
         "preenche",
         ("tab:form#areaDireitoCombo",),
+        required=True,
     ),
     FieldDef(
         "processo.jurisdicao",
@@ -246,6 +247,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "choice",
         "preenche",
         ("tab:form#jurisdicaoCombo",),
+        required=True,
         depends_on=("processo.materia",),
         options_from="`pje_list_filing_options` ou `generic options` com `--materia`",
     ),
@@ -256,6 +258,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "choice",
         "preenche",
         ("tab:form#classeJudicialCombo",),
+        required=True,
         depends_on=("processo.materia", "processo.jurisdicao"),
         options_from="`pje_list_filing_options` ou `generic options` com `--materia` e `--jurisdicao`",
     ),
@@ -278,7 +281,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "Processo referência (CNJ)",
         "text",
         "preenche",
-        ("tab:form#processoReferenciaInput",),
+        ("tab:form#processoReferenciaInput", "tab:form#IdProcessoReferenciaSemMascaraSemValidacao"),
         depends_on=("processo.classe",),
         notes="Informe o número no formato NNNNNNN-DD.AAAA.J.TR.OOOO quando a classe exibir o campo. "
         "O Jurisync envia o número com Incluir e confere em Dados iniciais.",
@@ -1262,6 +1265,34 @@ def _options_help(portal: str, example: tuple[str, str] | None, *, write_validat
     )
 
 
+# Shared JSF controls that are conditional on the selected class, pole or person.
+# Never infer local options or promote these to observed controls. The adapter must
+# find the control on the current form and confirm the value on the saved draft.
+CONDITIONAL_REFERENCE_PORTALS = frozenset({"tjba-1g", "tjdft-1g", "trf5-1g"})
+_CONDITIONAL_PROCESS = {
+    "processo.processo_referencia": CONDITIONAL_REFERENCE_PORTALS,
+    "processo.segredo_justica_motivo": {"tjba-1g", "tjdft-1g"},
+    "processo.juizo_100_digital": {"tjdft-1g"},
+}
+_CONDITIONAL_PARTY = {
+    "parte.papel_polo_passivo",
+    "parte.papel_outros",
+    "parte.cnpj",
+    "parte.orgao_publico",
+    "parte.orgao_publico_nome",
+    "parte.autoridade",
+    "parte.endereco_desconhecido",
+    "parte.endereco.cep",
+    "parte.endereco.numero",
+    "parte.endereco.complemento",
+    "parte.endereco.bairro",
+    "parte.endereco.logradouro",
+    "parte.endereco.correspondencia",
+    "parte.contato.tipo",
+    "parte.contato.identificacao",
+}
+
+
 @cache
 def build_catalog(portal: str) -> PortalCatalog:
     """The portal's catalog from its observed controls; ``ValueError`` when one is unclassified or ambiguous."""
@@ -1278,10 +1309,21 @@ def build_catalog(portal: str) -> PortalCatalog:
     fields = []
     for item in FIELDS:
         controls = found.get(item.id, [])
-        if not controls and not item.always:
+        conditional = not controls and (
+            portal in _CONDITIONAL_PROCESS.get(item.id, set())
+            or (portal == "trf1-2g" and item.id == "parte.orgao_publico_nome")
+            or (portal in {"tjdft-1g", "tjdft-2g"} and item.id in _CONDITIONAL_PARTY)
+        )
+        if not controls and not item.always and not conditional:
             continue
         evidence = blocked.get(item.id)
-        if not controls and item.patterns and item.status != "pendente" and data.get("somente_evidenciados"):
+        if (
+            not controls
+            and not conditional
+            and item.patterns
+            and item.status != "pendente"
+            and data.get("somente_evidenciados")
+        ):
             evidence = evidence or "O controle não apareceu nas telas consultadas deste portal."
         # A field seen on several screens (the pole's form, the edit form) offers every option any of them showed.
         options = item.options or tuple(dict.fromkeys(option for c in controls for option in c.get("options") or ()))
@@ -1300,6 +1342,11 @@ def build_catalog(portal: str) -> PortalCatalog:
         if item.id == "parte.papel_outros" and options_from is not None:
             options_from = "`pje_list_filing_options` com `runId` ou `generic options` com `--run DIR`"
         notes = evidence or field_notes.get(item.id, item.notes)
+        if conditional and not evidence:
+            status = "parcial"
+            notes = ("Somente se a tela oferecer o campo. A captura local não confirma esta opção. " + notes).strip()
+        if item.id == "documento.tipo":
+            notes = "Obrigatório para anexos. Na principal, o padrão é Petição inicial."
         if portal == "tjba-1g" and item.id == "documento.descricao":
             notes = "O TJBA mantém a descrição da petição principal e guarda o nome do arquivo sem `.pdf` no anexo."
         fields.append(
@@ -1314,6 +1361,7 @@ def build_catalog(portal: str) -> PortalCatalog:
                 options=() if item.kind in ("boolean", "lookup") else options,
                 option_count=max(counts) if counts and item.kind not in ("boolean", "lookup") else None,
                 options_from=options_from,
+                include_in_example=not conditional,
                 accepts_unique_excerpt=item.id in {"processo.materia", "processo.prioridades"},
                 observed_options=snapshot,
                 suggestions=(

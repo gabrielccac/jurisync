@@ -80,6 +80,10 @@ def created_id(response: Any) -> str:
     return match.group(1)
 
 
+class RegistrationNeedsHuman(FilingNeedsHuman):
+    """A hosted run never writes to a person's register: the lawyer does it in the portal."""
+
+
 @dataclass(frozen=True)
 class PendingPage:
     rows: list[dict]
@@ -140,7 +144,9 @@ class KzFilingApi:
         return re.sub(r"(/passaporte/)[^/]+", r"\1<documento>", url)
 
     def _error_message(self, path: str, response: Any) -> str:
-        return "" if path.startswith(("/pessoas/", "/enderecos")) else portal_message(response)
+        return (
+            "" if path.startswith(("/pessoas/", "/enderecos", "/escritoriosadvocacia/")) else portal_message(response)
+        )
 
     def refresh(self) -> dict[str, Any]:
         """Renew the token cookies; the claims of the new token (``id`` is the logged-in user's person)."""
@@ -166,7 +172,9 @@ class KzFilingApi:
     ) -> Any:
         """One call; a 401 renews the token and repeats it once. ``allow`` lists statuses returned, not raised."""
         if self.draft_only and method != "GET" and not path.startswith("/processos/"):
-            raise FilingNeedsHuman("O preparo hospedado exige que o advogado atualize o cadastro da parte no PJe.")
+            raise RegistrationNeedsHuman(
+                "O preparo hospedado exige que o advogado atualize o cadastro da parte no PJe."
+            )
         url = self.origin + API + path
         data = None if body is None else json.dumps(body, ensure_ascii=False)
         wait = timeout or self.timeout
@@ -223,6 +231,25 @@ class KzFilingApi:
             )
             or []
         )
+
+    def has_public_entity(self, draft: str) -> bool:
+        found = self.json(f"/processos/id/{draft}/partes/possuientespublicos", label="PJe ente público")
+        if not isinstance(found, bool):
+            raise PortalError("O PJe não confirmou se há ente público no processo.")
+        return found
+
+    def has_responsible_address(self) -> bool:
+        addresses = self.json("/escritoriosadvocacia/responsaveis/enderecos", label="PJe endereço do advogado")
+        return isinstance(addresses, list) and bool(addresses)
+
+    def has_competence(self, draft: str) -> bool:
+        # The lawyer chooses among multiple options when submitting in the portal.
+        options = self.json(
+            "/dominio/competencias",
+            label="PJe competências",
+            params={"idProcesso": draft, "conflitoCompetencia": "true"},
+        )
+        return isinstance(options, list) and bool(options)
 
     def party_types(self, judicial_class: int) -> dict:
         return self.json(f"/dominio/classesjudiciais/{judicial_class}/tipospartedospolos", label="PJe tipos de parte")

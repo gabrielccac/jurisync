@@ -208,8 +208,17 @@ CLASSIFICATION_COMBOS: tuple[tuple[str, str], ...] = (
 )
 
 
+def reference_inputs(soup: BeautifulSoup, control: str | tuple[str, ...] | None) -> list[Tag]:
+    """The class can change the input name. Never choose between two visible alternatives."""
+    names = (control,) if isinstance(control, str) else control or ()
+    return [field for name in names for field in soup.select(f'input[name$=":{name}"]')]
+
+
 def remote_classification(
-    html: str, combos: tuple[tuple[str, str], ...] = CLASSIFICATION_COMBOS, *, reference_control: str | None = None
+    html: str,
+    combos: tuple[tuple[str, str], ...] = CLASSIFICATION_COMBOS,
+    *,
+    reference_control: str | tuple[str, ...] | None = None,
 ) -> dict[str, str] | None:
     """The option each of ``combos`` shows selected on the draft, keyed by its plan attribute; None if not shown, or
     if two attributes resolve to the same control (one control cannot prove two attributes)."""
@@ -226,7 +235,7 @@ def remote_classification(
             return None
         found[key] = text(option)
     if reference_control:
-        controls = soup.select(f'input[name$=":{reference_control}"]')
+        controls = reference_inputs(soup, reference_control)
         if len(controls) > 1:
             return None
         if controls and (value := str(controls[0].get("value") or "").strip()):
@@ -234,6 +243,12 @@ def remote_classification(
                 return None
             found["reference_process"] = cnj.mask(value) or value
     return found
+
+
+def filing_blocked(soup: BeautifulSoup) -> bool:
+    """Only explicit blockers on the final tab. An enabled button cannot prove submission will succeed."""
+    buttons = soup.select('[id="btnProtocolar"], [id$=":btnProtocolar"]')
+    return any(button.has_attr("disabled") or button.get("aria-disabled") == "true" for button in buttons)
 
 
 # -- subjects --------------------------------------------------------------------------------------------------
@@ -247,7 +262,14 @@ def subject_rows(table: Any):
 
 
 def associated_codes(html: str) -> tuple[list[str], bool]:
-    """The codes of the subjects on the draft and whether the grid shows them all (and only readable rows)."""
+    codes, complete, _ = subject_grid(html)
+    return codes, complete
+
+
+def subject_grid(html: str) -> tuple[list[str], bool, str | None]:
+    """Read the primary marker independently of row order. An ambiguous grid proves no primary."""
+    marked: list[str] = []
+    readable = True
     soup = BeautifulSoup(html, "html.parser")
     table = soup.find(id="l_processoAssuntoListList")
     if table is None:
@@ -258,11 +280,17 @@ def associated_codes(html: str) -> tuple[list[str], bool]:
         code = cells[1].get_text(" ", strip=True) if len(cells) > 1 else ""
         if re.fullmatch(r"\d+", code):
             codes.append(code)
+            icons = cells[2].find_all("img") if len(cells) >= 3 else []
+            names = [str(icon.get("src", "")).split("?", 1)[0].rsplit("/", 1)[-1] for icon in icons]
+            if names == ["radio-button_16x16.png"]:
+                marked.append(code)
+            elif names != ["radio-button-uncheck_16x16.png"]:
+                readable = False
         else:
             unreadable += 1
     paged = pager(html, "l_processoAssuntoListList")
     complete = not unreadable and paged.scroller is None and (paged.total is None or paged.total == len(codes))
-    return codes, complete
+    return codes, complete, marked[0] if readable and len(marked) == 1 else None
 
 
 # -- parties ---------------------------------------------------------------------------------------------------
@@ -425,7 +453,7 @@ def document_listing(html: str, *, incidental: bool = False) -> Listing:
         rows.sort(key=lambda row: int(row.remote_id))
     paged = pager(html, grid)
     complete = not unreadable and paged.scroller is None and (paged.total is None or paged.total == len(rows))
-    return Listing(tuple(rows), complete)
+    return Listing(tuple(rows), complete, filing_blocked(soup))
 
 
 SUCCESS = re.compile(r"sucesso", re.I)
