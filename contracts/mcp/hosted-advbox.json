@@ -552,7 +552,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Create a task on a lawsuit (date, hour, deadline, local, important/urgent, agenda, end date/hour). Attachments: savedAs names (attachmentFiles) or base64, max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. Pass a stable one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false. Attach the complete file, never an excerpt. File on the user's computer → advbox_upload_link → user sends it → savedAs in attachmentFiles; never base64.",
+      "description": "Create a task on a lawsuit (date, hour, deadline, local, important/urgent, agenda, end date/hour). Attachments: savedAs names (attachmentFiles) or base64, max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. Pass a stable one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false. Attach the complete file, never an excerpt. File on the user's computer → advbox_upload_link → send it yourself with curl → savedAs in attachmentFiles; never base64.",
       "inputSchema": {
         "$defs": {
           "Attachment": {
@@ -3121,7 +3121,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Edit a PENDING task; omitted fields stay (important/urgent, local, end and agenda settings are kept). IMPORTANT: ADVBOX replaces the task, so the result has a NEW postId (replacedPostId no longer exists). Existing attachments stay. If an edit fails, never create another task instead. Use expectComments to avoid editing the wrong task. Unremoved files go to removeErrors. If unconfirmed the error says the task MAY have been replaced: search the lawsuit's tasks before retrying. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false. Attach the complete file, never an excerpt. File on the user's computer → advbox_upload_link → user sends it → savedAs in attachmentFiles; never base64.",
+      "description": "Edit a PENDING task; omitted fields stay (important/urgent, local, end and agenda settings are kept). IMPORTANT: ADVBOX replaces the task, so the result has a NEW postId (replacedPostId no longer exists). Existing attachments stay. If an edit fails, never create another task instead. Use expectComments to avoid editing the wrong task. Unremoved files go to removeErrors. If unconfirmed the error says the task MAY have been replaced: search the lawsuit's tasks before retrying. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false. Attach the complete file, never an excerpt. File on the user's computer → advbox_upload_link → send it yourself with curl → savedAs in attachmentFiles; never base64.",
       "inputSchema": {
         "$defs": {
           "Attachment": {
@@ -3459,7 +3459,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Upload shared-document savedAs names into an existing customer folder ('' = root), up to 25 MB each. Returns storedName (<name>_<number>.<ext>). On clear refusal, attempts to roll back uploaded files. If the outcome is uncertain, list the folder before retrying to avoid copies. Writes are disabled by ADVBOX_ALLOW_WRITES=false. File on the user's computer → advbox_upload_link → user opens the link and chooses the file → advbox_upload_files with savedAs.",
+      "description": "Upload shared-document savedAs names into an existing customer folder ('' = root), up to 25 MB each. Returns storedName (<name>_<number>.<ext>). On clear refusal, attempts to roll back uploaded files. If the outcome is uncertain, list the folder before retrying to avoid copies. Writes are disabled by ADVBOX_ALLOW_WRITES=false. File on the user's computer → advbox_upload_link → send it yourself with curl (no terminal: the user opens the link) → advbox_upload_files with savedAs.",
       "inputSchema": {
         "properties": {
           "customerId": {
@@ -3506,7 +3506,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Give the user this one-use link (30 min) to choose files on their computer. No base64, nothing goes through the chat. Then pass the savedAs names to advbox_create_task/advbox_update_task (attachmentFiles) or advbox_upload_files.",
+      "description": "One-use link (30 min) for files on the user's computer, with no base64. With a terminal on that computer, upload them yourself, without asking the user to open it: curl -F \"file=@<full path>\" \"<url>\" (curl.exe on Windows; repeat -F for more files); the answer is {savedAs: [...]}. Without a terminal, give the user the link. Then pass the savedAs names to advbox_create_task/advbox_update_task (attachmentFiles) or advbox_upload_files.",
       "inputSchema": {
         "properties": {
           "maxFiles": {
