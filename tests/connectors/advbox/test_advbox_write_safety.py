@@ -10,13 +10,16 @@ from datetime import date
 from unittest import mock
 
 from curl_cffi.requests.exceptions import Timeout
+from pydantic import TypeAdapter
 
-from jurisync.connectors.advbox import parsers, server
+from jurisync.connectors.advbox import parsers, server, tasks
 from jurisync.connectors.advbox.client import AdvboxClient, UnconfirmedWriteError, dedupe_marker
 from jurisync.connectors.advbox.documents import AdvboxDocuments, is_download_url, saved_folder_name
+from jurisync.connectors.advbox.parsers import build_create_body
 from jurisync.connectors.advbox.session import AdvboxSession
 from jurisync.core import credentials
 from jurisync.core.documents_dir import resolve_saved_folder
+from jurisync.core.errors import InputError
 from tests.connectors.advbox.helpers import WRITE_ENV, fake_session, listed_tools, tool
 
 FORM = {
@@ -204,6 +207,112 @@ class StagedFilesDoNotStayBehind(WriteCase):
             self.client.create_task(OPTIONS)
 
 
+class CreationWithoutAnId(WriteCase):
+    ANSWER = {"create": True, "message": "Tarefa criada"}
+
+    def listing(self, *ids):
+        return {"tasks": [{"postId": item} for item in ids], "total": len(ids), "hasMore": False}
+
+    def created_form(self, **changes):
+        sent = build_create_body(**OPTIONS)
+        return {
+            "editing": "902",
+            "lawsuitId": sent["lawsuits_id"],
+            "tasksId": sent["tasks_id"],
+            "date": sent["date"],
+            "hour": sent["hour"],
+            "deadline": sent["date_deadline"],
+            "local": sent["local"],
+            "comments": sent["comments"],
+            "dateEnd": sent["date_end"],
+            "hourEnd": sent["hour_end"],
+            "guests": [int(user) for user in sent["guests[]"]],
+            **changes,
+        }
+
+    def test_the_new_task_is_found_by_reading_and_nothing_is_replayed(self):
+        self.session.post.return_value = self.ANSWER
+        self.client.search_tasks.side_effect = [self.listing("901"), self.listing("901", "902")]
+        self.client.read_task_form.side_effect = [self.created_form()]
+        result = self.client.create_task(OPTIONS)
+        self.assertEqual((result["postId"], result["confirmedByRead"]), ("902", True))
+        self.assertEqual(self.session.post.call_count, 1)
+
+    def test_another_task_or_an_unreadable_listing_is_never_taken_for_it(self):
+        self.session.post.return_value = self.ANSWER
+        cases = {
+            "different task": ([self.listing(), self.listing("902")], [self.created_form(comments="outra")]),
+            "two new tasks": ([self.listing(), self.listing("902", "903")], []),
+            "nothing new": ([self.listing("901"), self.listing("901")], []),
+            "refused listing": (ValueError("HTTP 413"), []),
+        }
+        for name, (listings, forms) in cases.items():
+            with self.subTest(name):
+                self.session.post.reset_mock()
+                self.client.search_tasks.side_effect = listings
+                self.client.read_task_form.side_effect = forms
+                result = self.client.create_task(OPTIONS)
+                self.assertEqual((result["postId"], result["created"], result["confirmedByRead"]), (None, True, False))
+                self.assertIn("Do NOT send it again", result["warnings"][0])
+                self.assertEqual(self.session.post.call_count, 1)
+
+    def test_without_create_true_it_stays_unconfirmed(self):
+        self.session.post.return_value = {"message": "x"}
+        self.client.search_tasks.side_effect = [self.listing(), self.listing()]
+        with self.assertRaisesRegex(UnconfirmedWriteError, "answer fields: message"):
+            self.client.create_task(OPTIONS)
+        self.assertEqual(self.session.post.call_count, 1)
+
+    def test_an_edit_reports_the_replacement_found_by_reading(self):
+        self.client.task_flags = mock.Mock(return_value={"important": False, "urgent": False})
+        self.session.post.return_value = {"create": True, "event": "message", "message": "ok", "kanban": {"add": ""}}
+        self.client._candidate_ids = mock.Mock(return_value={"100"})
+        for found in ("902", None):
+            with self.subTest(found=found):
+                self.session.post.reset_mock()
+                self.client._recover_creation = mock.Mock(return_value=found)
+                result = self.client.update_task("100", {}, remove_files=())
+                self.assertEqual((result["postId"], result["replacedPostId"]), (found, "100"))
+                self.assertEqual(result["confirmedByRead"], bool(found))
+                self.assertEqual(len(result["warnings"]), 1)
+                self.assertEqual(self.session.post.call_count, 1)
+
+
+class EditWithUnreadableFlags(WriteCase):
+    def setUp(self):
+        super().setUp()
+        self.client.pending_record.side_effect = None
+        self.client.pending_record.return_value = {"postId": "100"}
+        self.client.task_flags = mock.Mock(return_value=None)
+        self.session.post.return_value = CREATED
+
+    def test_it_asks_the_user_and_sends_nothing(self):
+        with self.assertRaises(InputError) as caught:
+            self.client.update_task("100", {})
+        self.assertIn("confirmedImportant", caught.exception.next_step)
+        self.session.post.assert_not_called()
+
+    def test_the_confirmed_flags_are_sent(self):
+        flags = {"important": True, "urgent": False}
+        self.client.update_task("100", {"confirmed_flags": flags})
+        self.assertEqual(tasks.build_edit_body.call_args.kwargs["flags"], flags)
+        self.assertNotIn("confirmed_flags", tasks.build_edit_body.call_args.kwargs)
+
+
+class SavedNamesTest(unittest.TestCase):
+    def test_the_whole_upload_answer_is_accepted(self):
+        for value in (["a.pdf"], {"savedAs": ["a.pdf"]}, [{"savedAs": ["a.pdf"]}], [["a.pdf"]], [{"savedAs": "a.pdf"}]):
+            with self.subTest(value=value):
+                self.assertEqual(TypeAdapter(server.SavedNames).validate_python(value), ["a.pdf"])
+
+    def test_a_file_of_the_users_computer_points_to_the_upload_link(self):
+        with credentials.scope("escritorio-ficticio"):
+            for name in ("nao-enviado.pdf", "C:/pasta/PA.pdf"):
+                with self.subTest(name=name), self.assertRaises(InputError) as caught:
+                    server._saved_files([name])
+                self.assertIn("advbox_upload_link", caught.exception.next_step)
+
+
 class DuplicateCreation(WriteCase):
     def task(self, **changes):
         return {"postId": "55", "task": "ABRIR INTIMAÇÃO", "detail": "x\n[ref:747498033]", "lawsuitId": "9", **changes}
@@ -244,10 +353,11 @@ class DuplicateCreation(WriteCase):
         self.session.post.return_value = CREATED
         self.assertFalse(self.client.create_task(OPTIONS, dedupe_key="747498033")["duplicate"])
 
-    def test_no_key_means_no_lookup_and_an_untouched_comment(self):
+    def test_no_key_means_no_marker_search_and_an_untouched_comment(self):
         self.session.post.return_value = CREATED
         result = self.client.create_task(OPTIONS)
-        self.client.search_tasks.assert_not_called()
+        # The one listing only records the tasks that existed before the write.
+        self.client.search_tasks.assert_called_once()
         self.assertEqual(self.session.post.call_args.args[1]["comments"], "ABRIR INTIMAÇÃO")
         self.assertNotIn("duplicate", result)
 
