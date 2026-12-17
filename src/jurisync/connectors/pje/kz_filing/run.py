@@ -400,6 +400,7 @@ def run_stage(stage: str, args: argparse.Namespace, *, login: Login = new_login)
                 row: dict[str, Any] = {}
                 if args.uf:
                     row["estado"] = row["ufNascimento"] = engine.expected("parte.endereco.uf", args.uf, {})
+                    row["processoJT"] = {"municipio": {"idEstado": row["estado"]["id"]}}
                 rows = engine.options(bind.domain, args.search or "", row)
             choices = [{key: item[key] for key in bind.domain.keys if key in item} for item in rows]
             if args.search:

@@ -18,6 +18,7 @@ from jurisync.core import credentials
 from jurisync.core.errors import InputError, NotSupported, PortalError, PortalUnavailable
 from jurisync.core.filing import (
     ISSUE_NEXT_STEPS,
+    REVIEW_REASONS,
     SYSTEM_ACTOR,
     ArtifactRef,
     FilingAttachment,
@@ -25,6 +26,7 @@ from jurisync.core.filing import (
     FilingCapabilities,
     FilingDraft,
     FilingIssue,
+    FilingIssueDetail,
     FilingItemCount,
     FilingNeedsHuman,
     FilingProgress,
@@ -118,6 +120,7 @@ class Adapter:
         self.fail_at_document = None
         self.error = PortalUnavailable("portal fora")
         self.conflict = False
+        self.details = ()
         self.conflict_while_creating = False
         self.stop_after_bind = False
         self.calls = []
@@ -167,7 +170,7 @@ class Adapter:
                 context.update_items("documents", done=index, total=len(spec.artifacts))
             context.record_phase_done("upload_documents", f"docs-{len(spec.artifacts)}")
         if self.conflict:
-            raise FilingNeedsHuman(f"O tipo de {PARTY_NAMES[0]} diverge no portal")
+            raise FilingNeedsHuman(f"O tipo de {PARTY_NAMES[0]} diverge no portal", details=self.details)
         context.record_phase_done("verify", spec.draft_hash[:16])
 
     def delete_remote_draft(self, spec, remote_draft_id):
@@ -834,6 +837,64 @@ def test_a_portal_conflict_needs_a_human_and_is_not_retried(runner, spec, store)
     runner.start_or_resume(spec.tenant, snapshot.job_id)
     assert runner.wait(snapshot.job_id, timeout=5)
     assert runner.status(spec.tenant, snapshot.job_id).state == "ready"
+
+
+def test_known_review_reasons_reach_the_status_without_the_message(runner, spec, store, caplog):
+    adapter = adapter_of(runner)
+    adapter.conflict = True
+    name = FilingIssueDetail(code="nome_divergente", item_ref="party-active-01", fields=("parte.nome",))
+    address = FilingIssueDetail(code="endereco_nao_encontrado", fields=("parte.endereco.cep",))
+    forged = FilingIssueDetail.model_construct(code=PARTY_NAMES[0], item_ref=CPF, fields=(DESCRIPTION,))
+    adapter.details = (name, forged, PARTY_NAMES[0], address, name)
+    caplog.set_level(logging.DEBUG)
+    snapshot = run(runner, spec)
+    assert (snapshot.state, snapshot.next_action.action) == ("needs_human", "manual_portal_fix")
+    assert snapshot.issue is not None and snapshot.issue.details == (name, address)
+    assert "issue.details" in snapshot.next_action.reason
+    rows = [str(tuple(row)) for row in store._read("select * from preparation_jobs")]
+    for text in (snapshot.model_dump_json(), *rows, *(record.getMessage() for record in caplog.records)):
+        assert not any(secret in text for secret in (*PARTY_NAMES, CPF, DESCRIPTION))
+    # The reason does not loosen anything: the job still waits for a person, and only its linked draft can be deleted.
+    with pytest.raises(FilingNeedsHuman):
+        runner.start_or_resume(spec.tenant, snapshot.job_id)
+    assert runner.delete(spec.tenant, snapshot.job_id).state == "deleted"
+
+
+def test_review_details_only_accept_known_codes_references_and_fields():
+    for bad in (
+        {"code": PARTY_NAMES[0]},
+        {"code": "nome_divergente", "item_ref": PARTY_NAMES[0]},
+        {"code": "nome_divergente", "fields": (CPF,)},
+        {"code": "nome_divergente", "message": PARTY_NAMES[0]},
+    ):
+        with pytest.raises(ValidationError):
+            FilingIssueDetail(**bad)
+    detail = FilingIssueDetail(code="nome_divergente")
+    with pytest.raises(ValidationError):
+        issue("invalid_input", details=(detail,))
+    assert issue_from(FilingNeedsHuman("x", code="portal_error", details=(detail,))).details == ()
+    assert len(issue_from(FilingNeedsHuman("x", details=(detail,) * 50)).details) == 1
+    old = '{"code":"filing_needs_human","retryable":false,"owner":"user","next_step":%s,"ref":null}'
+    stored = old % json.dumps(ISSUE_NEXT_STEPS["filing_needs_human"])
+    assert FilingIssue.model_validate_json(stored).details == ()
+    assert all(message.strip() and step.strip() for message, step in REVIEW_REASONS.values())
+
+
+def test_a_conflict_before_the_draft_is_bound_can_neither_resume_nor_delete(store, spec, portal):
+    class Early(Adapter):
+        def prepare(self, spec, context):
+            raise FilingNeedsHuman("x", details=(FilingIssueDetail(code="nome_divergente"),))
+
+    runner = FilingRunner(store, {"portal-a": Early(portal)}, owner=OWNER)
+    try:
+        snapshot = run(runner, spec)
+        assert (snapshot.state, snapshot.remote_draft_id) == ("needs_human", None)
+        with pytest.raises(FilingNeedsHuman):
+            runner.start_or_resume(spec.tenant, snapshot.job_id)
+        with pytest.raises(InputError):
+            runner.delete(spec.tenant, snapshot.job_id)
+    finally:
+        assert runner.shutdown(timeout=5)
 
 
 def test_a_conflict_while_creating_the_draft_is_creation_ambiguous(runner, spec, portal):

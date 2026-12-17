@@ -8,7 +8,7 @@ an issue or a status snapshot.
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 from typing import Annotated, Any, ClassVar, Literal, Protocol, get_args, runtime_checkable
 
@@ -120,6 +120,61 @@ ISSUE_NEXT_STEPS: Mapping[str, str] = MappingProxyType(
 )
 ISSUE_CODES = frozenset(ISSUE_NEXT_STEPS)
 
+# A ``needs_human`` job is not resumed by the agent, so no step here promises a resume.
+_RECREATE = "exclua o rascunho vinculado, se houver, e crie outro preparo com nova chave de idempotência."
+_FIX_OR_RECREATE = (
+    f"Se o pedido estiver errado, corrija-o. Se o cadastro estiver errado, peça ao advogado para corrigi-lo no portal. "
+    f"Depois, {_RECREATE}"
+)
+# Why a ``filing_needs_human`` stopped: code -> (message, next step). Both texts are fixed here, in code, and never
+# quote the request or the portal. An adapter picks a code; a new reason is added to this table.
+REVIEW_REASONS: Mapping[str, tuple[str, str]] = MappingProxyType(
+    {
+        "nome_divergente": (
+            "O nome informado para a parte difere do cadastro do documento no portal.",
+            f"compare o nome e o CPF ou CNPJ do pedido com o cadastro do portal. {_FIX_OR_RECREATE}",
+        ),
+        "cadastro_nao_identificado": (
+            "O portal não identificou um único cadastro para a parte.",
+            f"confira o CPF ou CNPJ do pedido e se a parte tem cadastro no portal. {_FIX_OR_RECREATE}",
+        ),
+        "endereco_nao_encontrado": (
+            "O endereço informado não consta no cadastro da parte no portal.",
+            f"compare os campos indicados com os endereços cadastrados da parte. {_FIX_OR_RECREATE}",
+        ),
+        "endereco_ambiguo": (
+            "O endereço informado corresponde a mais de um endereço do cadastro da parte.",
+            f"acrescente ao pedido o que distingue o endereço, como complemento ou bairro. Depois, {_RECREATE}",
+        ),
+        "cadastro_exige_atualizacao": (
+            "O cadastro da parte precisa ser criado ou atualizado no portal.",
+            f"peça ao advogado para criar ou atualizar o cadastro no portal. Depois, {_RECREATE}",
+        ),
+        "cadastro_exige_conferencia": (
+            "O cadastro da parte precisa de conferência no portal.",
+            f"peça ao advogado para conferir o cadastro e o rascunho no portal. Depois, {_RECREATE}",
+        ),
+    }
+)
+# The request fields a reason may point at: their catalogue IDs, never their values.
+ReviewField = Literal[
+    "parte",
+    "parte.nome",
+    "parte.cpf",
+    "parte.cnpj",
+    "parte.passaporte",
+    "parte.autoridade",
+    "parte.endereco",
+    "parte.endereco.cep",
+    "parte.endereco.uf",
+    "parte.endereco.cidade",
+    "parte.endereco.bairro",
+    "parte.endereco.logradouro",
+    "parte.endereco.numero",
+    "parte.endereco.complemento",
+]
+MAX_ISSUE_DETAILS = 20
+
 
 def _known(vocabulary: frozenset[str], what: str):
     def check(value: str) -> str:
@@ -132,6 +187,7 @@ def _known(vocabulary: frozenset[str], what: str):
 
 EventCode = Annotated[str, AfterValidator(_known(EVENT_CODES, "event code"))]
 IssueCode = Annotated[str, AfterValidator(_known(ISSUE_CODES, "issue code"))]
+ReviewReason = Annotated[str, AfterValidator(_known(frozenset(REVIEW_REASONS), "review reason"))]
 
 
 def freeze_json(value: Any) -> Any:
@@ -439,13 +495,52 @@ class FilingSnapshotMismatch(PortalError):
     next_step = ISSUE_NEXT_STEPS["filing_snapshot_mismatch"]
 
 
+class FilingIssueDetail(_FilingModel):
+    """One reason a person is needed: a known code, the item by opaque reference and the request fields involved.
+
+    It has no place for a value or a free text, so nothing read from the request or the portal fits in it. Only the
+    codes are stored; the texts come from ``REVIEW_REASONS`` when the status is read.
+    """
+
+    model_config = ConfigDict(revalidate_instances="always")
+
+    code: ReviewReason
+    item_ref: ItemRef | None = None
+    fields: Annotated[tuple[ReviewField, ...], Field(max_length=8, strict=False)] = ()
+
+    @property
+    def message(self) -> str:
+        return REVIEW_REASONS[self.code][0]
+
+    @property
+    def next_step(self) -> str:
+        return REVIEW_REASONS[self.code][1]
+
+
 class FilingNeedsHuman(PortalError):
     """The remote draft conflicts with the snapshot in a way only a person can settle (a different type already chosen,
-    a document already attached twice). Nothing is retried automatically."""
+    a document already attached twice). Nothing is retried automatically.
+
+    The message stays in the process. ``details`` is what reaches the job's status (see ``issue_from``).
+    """
 
     code = "filing_needs_human"
     actor = "user"
     next_step = ISSUE_NEXT_STEPS["filing_needs_human"]
+    details: tuple[FilingIssueDetail, ...] = ()
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        details: Iterable[FilingIssueDetail] = (),
+        code: str | None = None,
+        next_step: str | None = None,
+        retryable: bool | None = None,
+        actor: str | None = None,
+    ) -> None:
+        super().__init__(message, code=code, next_step=next_step, retryable=retryable, actor=actor)
+        self.details = tuple(details)
 
 
 class FilingAdapter(Protocol):
@@ -510,13 +605,15 @@ class FilingProgress(_FilingModel):
 
 
 class FilingIssue(_FilingModel):
-    """A stable code, whether retrying helps, who resolves it and the fixed next step of that code."""
+    """A stable code, whether retrying helps, who resolves it, the fixed next step of that code and, for
+    ``filing_needs_human``, the known reasons."""
 
     code: IssueCode
     retryable: bool
     owner: Owner
     next_step: str = ""  # filled from ISSUE_NEXT_STEPS
     ref: Annotated[str, StringConstraints(pattern=r"^(?:c-[0-9a-f]{8}|[0-9a-f]{32})$")] | None = None
+    details: Annotated[tuple[FilingIssueDetail, ...], Field(max_length=MAX_ISSUE_DETAILS, strict=False)] = ()
 
     @model_validator(mode="before")
     @classmethod
@@ -529,6 +626,8 @@ class FilingIssue(_FilingModel):
     def _fixed_next_step(self) -> "FilingIssue":
         if self.next_step != ISSUE_NEXT_STEPS[self.code]:
             raise ValueError("the next step is fixed by the issue code")
+        if self.details and self.code != "filing_needs_human":
+            raise ValueError("only filing_needs_human carries details")
         return self
 
 

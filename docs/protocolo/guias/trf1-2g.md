@@ -39,7 +39,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (Leitura autenticada da autuação de 2º grau, das seis abas e da ficha da pessoa física em 2026-12-10). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 71 (56 preenche e confere, 1 ainda não, 1 do portal, somente leitura, 13 bloqueado).
+Família: `pje-jsf`. Campos: 72 (56 preenche e confere, 1 parcial, 1 ainda não, 1 do portal, somente leitura, 13 bloqueado).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -61,6 +61,8 @@ Chaves estruturais, sem id próprio na tabela:
 
 - `polo` de cada parte (`parte.polo`); o `papel` da parte é o campo do seu polo (`ativo`: `parte.papel_polo_ativo`, `passivo`: `parte.papel_polo_passivo`, `outros`: `parte.papel_outros`).
 - Informe em `nome` a grafia do cadastro do portal. O Jurisync confere o nome do autor e do representante.
+- Para um órgão público (`orgao_publico: true`), informe o `cnpj` da linha da busca. O Jurisync
+  confere o CNPJ e o papel associados no polo correspondente.
 - `arquivo` (o PDF, relativo à pasta do pedido) e `principal` (`true` na petição; um só) de cada documento.
 
 Um valor vazio (`null`, `""` ou `[]`) conta como ausente. Formato de cada tipo:
@@ -178,6 +180,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `parte.orgao_documento_alternativo` | Órgão expedidor do documento alternativo | text |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` |  | bloqueado: O controle não apareceu nas telas consultadas deste portal. |
 | `parte.documento_alternativo_usado_falsamente` | Documento alternativo usado falsamente? | boolean |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` |  | bloqueado: O controle não apareceu nas telas consultadas deste portal. |
 | `parte.orgao_publico` | Órgão público? | boolean |  | `parte.tipo_pessoa` |  | preenche e confere: True busca um órgão público no passivo ou em outros. False usa o formulário de CNPJ. |
+| `parte.orgao_publico_nome` | Órgão público (busca pelo nome) | lookup |  | `parte.orgao_publico` | consulte a busca de órgãos públicos do portal | parcial: Somente se a tela oferecer o campo. A captura local não confirma esta opção. O CNPJ identifica uma linha da busca. O polo e o papel são conferidos na grade. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
 | `parte.cnpj` | CNPJ (pessoa jurídica que não é órgão público) | cnpj |  | `parte.orgao_publico` |  | preenche e confere: Busca pelo documento principal e conferência de CNPJ, nome e papel na grade. |
 | `parte.autoridade` | Ente ou autoridade (busca) | lookup |  | `parte.tipo_pessoa` | consulte a busca de entes e autoridades do portal | preenche e confere: Informe o nome completo. Se o PJe mostrar o mesmo nome em várias linhas, indique a posição entre essas linhas com {"nome": "...", "ocorrencia": "1"}. A grade confirma o nome e o papel no polo escolhido. |
 | `parte.nome_no_processo` | Nome da parte no processo (entre os nomes cadastrados) | choice |  |  | consulte os nomes cadastrados da pessoa no portal | preenche e confere: Grava na edição da parte e confere ao reabrir. |
@@ -242,7 +245,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `documento.arquivo` | Arquivo PDF | file (lista) |  |  |  | preenche e confere: Obrigatório para o formato Arquivo PDF e para anexos. |
-| `documento.tipo` | Tipo de documento | choice (lista) | sim |  | 87 opções, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` (tipos da petição principal) | preenche e confere |
+| `documento.tipo` | Tipo de documento | choice (lista) | sim |  | 87 opções, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` (tipos da petição principal) | preenche e confere: Obrigatório para anexos. Na principal, o padrão é Petição inicial. |
 | `documento.descricao` | Descrição | text (lista) |  |  |  | preenche e confere: no TRF5 e no TRF1, use o nome do arquivo sem `.pdf` na descrição de cada anexo. O PJe guarda assim. |
 | `documento.numero` | Número (opcional) | text (lista) |  |  |  | preenche e confere |
 | `documento.sigiloso` | Documento sigiloso | boolean (lista) |  |  |  | preenche e confere |

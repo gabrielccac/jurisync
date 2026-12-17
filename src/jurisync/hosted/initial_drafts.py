@@ -21,6 +21,8 @@ from jurisync.connectors.pje.filing.run import filing_options, new_login
 from jurisync.connectors.pje.kz_filing import catalog as kz_catalog
 from jurisync.connectors.pje.kz_filing.adapter import MAX_DOCUMENT_BYTES, KzFilingAdapter
 from jurisync.connectors.pje.kz_filing.api import KzFilingApi
+from jurisync.connectors.pje.kz_filing.paths import BINDINGS as KZ_BINDINGS
+from jurisync.connectors.pje.kz_filing.paths import PathFields
 from jurisync.connectors.pje.server import sessions
 from jurisync.core import credentials, responses
 from jurisync.core.artifacts import Artifact, ArtifactStore
@@ -30,6 +32,7 @@ from jurisync.core.contracts import (
     InitialFilingAction,
     InitialFilingEvent,
     InitialFilingIssue,
+    InitialFilingIssueDetail,
     InitialFilingJob,
     InitialFilingOptionsPage,
     InitialFilingPortals,
@@ -50,6 +53,7 @@ from jurisync.core.errors import (
 from jurisync.core.filing import (
     ArtifactRef,
     AsyncPreparationAdapter,
+    FilingIssue,
     FilingRejected,
     FilingRequestSnapshot,
     FilingRunner,
@@ -490,6 +494,12 @@ class InitialDrafts:
                 if campo == "processo.classe":
                     choices = api.classes(pick(choices, deps[0]))
             return [row["descricao"] for row in choices], "portal", ""
+        binding = KZ_BINDINGS.get(campo) if catalog.family == "pje-jt-kz" else None
+        if binding and binding.domain and not binding.domain.params:
+            if len(deps) != len(binding.depends_on):
+                raise InputError(f"Informe em dependencias: {', '.join(binding.depends_on) or 'nenhum valor'}.")
+            with self._opened(portal) as session:
+                return PathFields(KzFilingApi(session, portal)).labels(campo, deps), "portal", ""
 
         if observed := field.observed_options:
             for selection, labels in observed.by_dependency.items():
@@ -564,6 +574,28 @@ def job_reply(status: FilingStatusSnapshot) -> InitialFilingJob:
     return {"jobId": status.job_id, "status": status.state}
 
 
+def issue_reply(found: FilingIssue) -> InitialFilingIssue:
+    """The issue with each detail's fixed text, resolved from its code."""
+    answer = found.model_dump(mode="json")
+    # Old snapshots pin the engine's next_step. Hosted has no human-resolution endpoint.
+    if found.code == "filing_needs_human":
+        answer["next_step"] = (
+            "Confira os detalhes e peça ao advogado para revisar o pedido e eventual rascunho no portal. "
+            "A retomada está bloqueada. Para corrigir o pedido, use um novo job após conferir o anterior."
+        )
+    answer["details"] = [
+        InitialFilingIssueDetail(
+            code=item.code,
+            item_ref=item.item_ref,
+            fields=list(item.fields),
+            message=item.message,
+            next_step=item.next_step,
+        )
+        for item in found.details
+    ]
+    return cast(InitialFilingIssue, answer)
+
+
 def status_reply(status: FilingStatusSnapshot) -> InitialFilingStatus:
     answer: InitialFilingStatus = {
         **job_reply(status),
@@ -572,7 +604,7 @@ def status_reply(status: FilingStatusSnapshot) -> InitialFilingStatus:
         "progress": cast(InitialFilingProgress, status.progress.model_dump(mode="json")),
         "events": [],
         "nextSinceSeq": status.next_since_seq,
-        "issue": cast(InitialFilingIssue, status.issue.model_dump(mode="json")) if status.issue else None,
+        "issue": issue_reply(status.issue) if status.issue else None,
         "nextAction": cast(InitialFilingAction, status.next_action.model_dump(mode="json")),
     }
     events = [cast(InitialFilingEvent, event.model_dump(mode="json")) for event in status.events]

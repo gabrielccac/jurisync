@@ -126,7 +126,7 @@ def _write_request(path, payload):
     path.write_text(json.dumps(jsf_request(payload)), encoding="utf-8")
 
 
-@pytest.mark.parametrize("portal", ["trf1-1g", "trf5-1g"])
+@pytest.mark.parametrize("portal", ["trf1-1g", "trf5-1g", "trf1-2g", "tjba-2g", "tjdft-2g"])
 def test_mandado_de_seguranca_rele_os_papeis_e_os_dois_tipos_de_impetrado(portal, run_dir, monkeypatch):
     server = make_server(portals.pje(portal))
     monkeypatch.setattr(pje_draft_fake, "CLASSES", (*CLASSES, pje_draft_fake.MS_CLASS))
@@ -152,6 +152,8 @@ def test_mandado_de_seguranca_rele_os_papeis_e_os_dois_tipos_de_impetrado(portal
             "autoridade": {"nome": label, "ocorrencia": "2"},
         }
     )
+    if portal.endswith("-2g"):
+        request["documentos"][1].pop("numero", None)
     if portal == "trf1-1g":
         monkeypatch.setattr(pje_draft_fake, "TYPES", (*TYPES, "Documentos Diversos"))
         request["documentos"][1]["tipo"] = "Documento Diverso"
@@ -988,3 +990,151 @@ def test_tjmg_requires_existing_address_and_exact_pdf_type_before_creation():
     del author["endereco"]
     with pytest.raises(InputError):
         plan_from_request(data)
+
+
+@pytest.mark.parametrize(
+    ("portal", "label"),
+    [
+        ("trf1-2g", "Agravo de Instrumento (202)"),
+        ("tjba-2g", "AGRAVO DE INSTRUMENTO (202)"),
+        ("tjba-2g", "Ação Rescisória (47)"),
+        ("tjdft-2g", "AGRAVO DE INSTRUMENTO (202)"),
+        ("tjdft-2g", "Ação Rescisória (47)"),
+        ("trf5-tru", "AGRAVO DE INSTRUMENTO (202)"),
+    ],
+)
+def test_second_degree_requires_origin_before_creating_a_regular_draft(portal, label):
+    from jurisync.connectors.pje.filing.catalog import observed
+    from jurisync.connectors.pje.filing.profiles import profile_for
+
+    matter, jurisdiction = observed(portal)["exemplo_classificacao"]
+    data = copy.deepcopy(REQUEST)
+    data["portal"] = portal
+    data["processo"].update(materia=matter, jurisdicao=jurisdiction, classe=label)
+    data["processo"].pop("prioridades")
+    data["partes"] = data["partes"][:1]
+    data["partes"][0].pop("representantes")
+    data["partes"][0].pop("endereco")
+    data["documentos"] = []
+    with pytest.raises(InputError, match="processo.processo_referencia"):
+        plan_from_request(data)
+    data["processo"]["processo_referencia"] = "0000001-00.2026.8.05.0001"
+    assert plan_from_request(data).classification.reference_process == data["processo"]["processo_referencia"]
+    assert profile_for(portal).incidental_class(label) is None
+    data["processo"].pop("processo_referencia")
+    data["processo"]["classe"] = "MANDADO DE SEGURANÇA CÍVEL (120)"
+    assert plan_from_request(data).classification.reference_process is None
+    if portal in {"trf1-2g", "trf5-tru"}:
+        data["processo"]["classe"] = "AÇÃO RESCISÓRIA (47)"
+        assert plan_from_request(data).classification.reference_process is None
+
+
+def test_tjdft_first_degree_projects_a_company_and_its_role():
+    from jurisync.connectors.pje.filing.catalog import observed
+
+    matter, jurisdiction = observed("tjdft-1g")["exemplo_classificacao"]
+    data = copy.deepcopy(REQUEST)
+    data["portal"] = "tjdft-1g"
+    data["processo"].update(materia=matter, jurisdicao=jurisdiction, classe="PROCEDIMENTO COMUM CÍVEL (7)")
+    data["processo"].pop("prioridades")
+    data["partes"] = data["partes"][:2]
+    data["partes"][0].pop("representantes")
+    company = data["partes"][1]
+    company.pop("orgao_publico")
+    company.pop("orgao_publico_nome")
+    company["papel"] = "RÉU"
+    data["documentos"] = []
+    plan = plan_from_request(data)
+    assert plan.people[0].kind == "J" and plan.people[0].tax_id == "11222333000100"
+    assert plan.people[0].role == "RÉU" and plan.author.address is not None
+
+
+def test_disabled_protocol_action_is_reported_without_submitting(server, run_dir, monkeypatch):
+    path = run_dir / "pedido.json"
+    _write_request(path, _legacy(run_dir))
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    run.run_stage("create-fill", **paths)
+    original = pje_draft_fake.FakeSession._conflict_html
+
+    def disabled(session):
+        html = original(session)
+        return html + '<input id="frm:btnProtocolar" disabled="disabled" type="button">' if html else html
+
+    writes = server.writes()
+    monkeypatch.setattr(pje_draft_fake.FakeSession, "_conflict_html", disabled)
+    report = run.run_stage("status-check", **paths)
+    assert report["pje"]["areas"]["informativo"] == "needs_review"
+    assert report["pje"]["areas"]["documents"] == "verified"
+    assert server.writes() == writes
+
+
+@pytest.mark.parametrize("missing", ["tipo", "identificacao"])
+def test_contact_requires_both_columns_only_when_supplied(missing):
+    data = copy.deepcopy(REQUEST)
+    contact = {"tipo": "E-mail", "identificacao": "pessoa@example.test"}
+    del contact[missing]
+    data["partes"][0]["contato"] = [contact]
+    with pytest.raises(InputError, match=f"parte.contato.{missing}"):
+        plan_from_request(data)
+
+
+@pytest.mark.parametrize(
+    ("markers", "expected"),
+    [
+        (("uncheck", "check"), "verified"),
+        (("check", "uncheck"), "needs_review"),
+        (("check", "check"), "inconclusive"),
+        (("uncheck", "uncheck"), "inconclusive"),
+        (("unknown", "check"), "inconclusive"),
+    ],
+)
+def test_primary_subject_is_the_checked_row_not_the_first_row(server, run_dir, monkeypatch, markers, expected):
+    path = run_dir / "pedido.json"
+    _write_request(path, _legacy(run_dir))
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    run.run_stage("create-fill", **paths)
+    data = json.loads(path.read_text(encoding="utf8"))
+    data["processo"]["assuntos"].append(
+        {"codigo": "7769", "busca": "Abatimento", "nome": "Abatimento proporcional do preço"}
+    )
+    path.write_text(json.dumps(data), encoding="utf8")
+    original = pje_draft_fake.FakeSession._subjects_html
+
+    def subjects(session):
+        if not original(session):
+            return ""
+        rows = []
+        for code, marker in zip(("7769", "11946"), markers, strict=True):
+            suffix = "" if marker == "check" else "-" + marker
+            rows.append(
+                f'<tr class="rich-table-row"><td></td><td>{code}</td><td><img src="/radio-button{suffix}_16x16.png"></td><td>Assunto</td><td>Não</td></tr>'
+            )
+        return '<table id="l_processoAssuntoListList">' + "".join(rows) + "</table>"
+
+    writes = server.writes()
+    monkeypatch.setattr(pje_draft_fake.FakeSession, "_subjects_html", subjects)
+    report = run.run_stage("status-check", **paths)
+    assert report["pje"]["areas"]["subjects"] == expected
+    assert server.writes() == writes
+
+
+def test_tjdft_company_and_contact_are_checked_against_the_draft(run_dir):
+    server = make_server(portals.pje("tjdft-1g"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
+    payload["portal"] = "tjdft-1g"
+    for key in ("passive", "attorney", "otherParticipants"):
+        payload.pop(key)
+    cnpj = "11222333000100"
+    server.people[cnpj] = pje_draft_fake.Person("EMPRESA INVENTADA", cnpj)
+    payload["people"] = [{"pole": "passivo", "role": "RÉU", "cnpj": cnpj, "name": "EMPRESA INVENTADA"}]
+    payload["author"]["lists"] = {"contato": [{"tipo": "E-mail", "identificacao": "pessoa@example.test"}]}
+    _write_request(path, payload)
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    draft = server.drafts[run.run_stage("create-fill", **paths)["draftId"]]
+    assert draft.passive[0]["cnpj"] == cnpj
+    writes = server.writes()
+    assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
+    server.people[AUTHOR_CPF].contacts.clear()
+    assert run.run_stage("status-check", **paths)["pje"]["areas"]["parties"] == "missing"
+    assert server.writes() == writes

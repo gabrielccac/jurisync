@@ -158,12 +158,21 @@ class InitialFilingEvent(TypedDict):
     error_code: str | None
 
 
+class InitialFilingIssueDetail(TypedDict):
+    code: str
+    item_ref: str | None
+    fields: list[str]
+    message: str
+    next_step: str
+
+
 class InitialFilingIssue(TypedDict):
     code: str
     retryable: bool
     owner: str
     next_step: str
     ref: str | None
+    details: list[InitialFilingIssueDetail]
 
 
 class InitialFilingAction(TypedDict):

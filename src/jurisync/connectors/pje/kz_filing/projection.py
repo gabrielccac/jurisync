@@ -84,6 +84,10 @@ def _extra_party(party: Party, *, natural: bool, disability: bool = False) -> di
     date_key = "parte.data_nascimento_sem_cpf" if natural else "parte.data_abertura_sem_cnpj"
     if date_key in registration and not no_tax:
         raise InputError(f"{date_key}: só se aplica ao cadastro sem documento fiscal.")
+    if uses_id and not alternate_name:
+        raise InputError("parte.documento_identificacao.nome: informe o nome no documento.")
+    if uses_id and not identification.get("parte.documento_identificacao.data_expedicao"):
+        raise InputError("parte.documento_identificacao.data_expedicao: informe a data de expedição.")
     if uses_id and date_key not in registration:
         raise InputError(f"{date_key}: obrigatória ao cadastrar com outro documento de identificação.")
     if (authority := wanted.get("parte.autoridade")) and (
@@ -231,9 +235,6 @@ def plan_from_request(
         raise InputError("parte.polo: o mesmo cadastro só pode aparecer uma vez por polo.")
     process = request.processo
     wanted = values(process, "processo.", (INITIAL, PROCESS, PRIORITY, DISABILITIES))
-    wanted.update(values(defendant.fields(), "parte.", (PROCESS,)))
-    if values(author.fields(), "parte.", (PROCESS,)):
-        raise InputError("parte.atividade_economica: informe na pessoa jurídica do polo passivo.")
     if (reference := wanted.get("processo.processo_referencia")) and not PROCESS_NUMBER.fullmatch(reference):
         raise InputError("processo.processo_referencia: informe o número CNJ com a pontuação.")
     names: dict[str, str] = {}

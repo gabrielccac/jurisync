@@ -34,7 +34,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (Leitura da tela Cadastro de processo, das seis abas do rascunho e das subabas de edição de pessoa física e jurídica em 2026-12-10). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 82 (79 preenche e confere, 1 ainda não, 2 do portal, somente leitura).
+Família: `pje-jsf`. Campos: 84 (79 preenche e confere, 2 parcial, 1 ainda não, 2 do portal, somente leitura).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -129,14 +129,16 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `processo.materia` | Matéria (área do direito) | choice |  |  | DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO; DIREITO AMBIENTAL; DIREITO ASSISTENCIAL; DIREITO CIVIL > COISAS; DIREITO CIVIL > EMPRESAS; DIREITO CIVIL > FAMÍLIA; DIREITO CIVIL > FATOS JURÍDICOS; DIREITO CIVIL > OBRIGAÇÕES; DIREITO CIVIL > PESSOAS JURÍDICAS; DIREITO CIVIL > PESSOAS NATURAIS; DIREITO CIVIL > RESPONSABILIDADE CIVIL; DIREITO CIVIL > SUCESSÕES; DIREITO DA CRIANÇA E DO ADOLESCENTE; DIREITO DA SAÚDE; DIREITO DO CONSUMIDOR; DIREITO DO TRABALHO; DIREITO PENAL; DIREITO PENAL MILITAR; DIREITO PREVIDENCIÁRIO; DIREITO PROCESSUAL CIVIL E DO TRABALHO; DIREITO PROCESSUAL PENAL; DIREITO PROCESSUAL PENAL MILITAR; DIREITO TRIBUTÁRIO; DIREITO À EDUCAÇÃO; QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO; REGISTROS PÚBLICOS | preenche e confere |
-| `processo.jurisdicao` | Jurisdição | choice |  | `processo.materia` | até 204 opções, consulte `pje_list_filing_options` ou `generic options` com `--materia` | preenche e confere |
-| `processo.classe` | Classe judicial | choice |  | `processo.materia`, `processo.jurisdicao` | até 169 opções, consulte `pje_list_filing_options` ou `generic options` com `--materia` e `--jurisdicao` | preenche e confere |
+| `processo.materia` | Matéria (área do direito) | choice | sim |  | DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO; DIREITO AMBIENTAL; DIREITO ASSISTENCIAL; DIREITO CIVIL > COISAS; DIREITO CIVIL > EMPRESAS; DIREITO CIVIL > FAMÍLIA; DIREITO CIVIL > FATOS JURÍDICOS; DIREITO CIVIL > OBRIGAÇÕES; DIREITO CIVIL > PESSOAS JURÍDICAS; DIREITO CIVIL > PESSOAS NATURAIS; DIREITO CIVIL > RESPONSABILIDADE CIVIL; DIREITO CIVIL > SUCESSÕES; DIREITO DA CRIANÇA E DO ADOLESCENTE; DIREITO DA SAÚDE; DIREITO DO CONSUMIDOR; DIREITO DO TRABALHO; DIREITO PENAL; DIREITO PENAL MILITAR; DIREITO PREVIDENCIÁRIO; DIREITO PROCESSUAL CIVIL E DO TRABALHO; DIREITO PROCESSUAL PENAL; DIREITO PROCESSUAL PENAL MILITAR; DIREITO TRIBUTÁRIO; DIREITO À EDUCAÇÃO; QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO; REGISTROS PÚBLICOS | preenche e confere |
+| `processo.jurisdicao` | Jurisdição | choice | sim | `processo.materia` | até 204 opções, consulte `pje_list_filing_options` ou `generic options` com `--materia` | preenche e confere |
+| `processo.classe` | Classe judicial | choice | sim | `processo.materia`, `processo.jurisdicao` | até 169 opções, consulte `pje_list_filing_options` ou `generic options` com `--materia` e `--jurisdicao` | preenche e confere |
 | `processo.assuntos` | Assuntos (o primeiro é o principal) | lookup (lista) | sim | `processo.classe` | consulte `pje_search_filing_subjects` ou `generic options --run DIR --assunto` | preenche e confere: Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ. |
+| `processo.processo_referencia` | Processo referência (CNJ) | text |  | `processo.classe` |  | parcial: Somente se a tela oferecer o campo. A captura local não confirma esta opção. Informe o número no formato NNNNNNN-DD.AAAA.J.TR.OOOO quando a classe exibir o campo. O Jurisync envia o número com Incluir e confere em Dados iniciais. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
 | `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere |
 | `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |
 | `processo.valor_causa` | Valor da causa (R$) | money | sim |  |  | preenche e confere |
 | `processo.segredo_justica` | Segredo de justiça (gravado à parte) | boolean |  |  |  | preenche e confere |
+| `processo.segredo_justica_motivo` | Motivo do segredo de justiça (obrigatório quando há segredo) | choice |  | `processo.segredo_justica` | consulte o seletor correspondente na autuação do PJe | parcial: Somente se a tela oferecer o campo. A captura local não confirma esta opção. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
 | `processo.prioridades` | Prioridades de tramitação | multi_choice (lista) |  |  | Criança e Adolescente; Doença Terminal; Doença grave; Idoso acima de 80 anos; Idoso(a); Pessoa com Deficiência (PCD); Pessoa com Transtorno do Espectro Autista (TEA); Pessoa em situação de rua; Portador de Doença Grave; Réu Preso; Violência doméstica e familiar, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` | preenche e confere: A grade é relida após cada inclusão. |
 | `processo.juizo_100_digital` | Juízo 100% Digital | boolean |  |  |  | preenche e confere |
 | `processo.conflito_competencia` | Conflito de competência | choice |  | `processo.classe`, `processo.assuntos` | Fazenda Pública - Tributos; Cível; Vara Empresarial; Relações de Consumo, consulte o seletor Conflito de competência da aba Informativo | preenche e confere: Consulte a lista após incluir os assuntos. O seletor grava ao alterar e o valor é conferido ao reabrir o Informativo. |
@@ -255,7 +257,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `documento.arquivo` | Arquivo PDF | file (lista) |  |  |  | preenche e confere: Obrigatório para o formato Arquivo PDF e para anexos. |
-| `documento.tipo` | Tipo de documento | choice (lista) |  |  | 55 opções, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` (tipos da petição principal) | preenche e confere |
+| `documento.tipo` | Tipo de documento | choice (lista) |  |  | 55 opções, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` (tipos da petição principal) | preenche e confere: Obrigatório para anexos. Na principal, o padrão é Petição inicial. |
 | `documento.descricao` | Descrição | text (lista) |  |  |  | preenche e confere: O TJBA mantém a descrição da petição principal e guarda o nome do arquivo sem `.pdf` no anexo. |
 | `documento.numero` | Número (opcional) | text (lista) |  |  |  | preenche e confere |
 | `documento.sigiloso` | Documento sigiloso | boolean (lista) |  |  |  | preenche e confere |

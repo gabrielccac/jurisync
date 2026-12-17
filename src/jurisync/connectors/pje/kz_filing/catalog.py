@@ -39,6 +39,9 @@ FIELD_IDS = {
     "processo#juizoDigital": "processo.juizo_100_digital",
     "processo#perspectivaDeGenero": "processo.perspectiva_de_genero",
     "processo#valorDaCausa": "processo.valor_causa",
+    "processo#processoJT.estado": "processo.estado",
+    "processo#processoJT.municipio": "processo.municipio",
+    "processo#processoJT.atividade": "processo.atividade_economica",
     "processo#prioridadeProcessual": "processo.prioridades",
     "processo#prioridade.idPessoa": "processo.prioridade_parte",
     "processo#prioridade.deficiencias": "processo.prioridade_deficiencias",
@@ -85,7 +88,6 @@ FIELD_IDS = {
     "parte.pessoa_juridica#dataAberturaSemCnpj": "parte.data_abertura_sem_cnpj",
     "parte.pessoa_juridica#dataFimAtividade": "parte.data_encerramento",
     "parte.pessoa_juridica#situacao": "parte.situacao_cadastral",
-    "parte.pessoa_juridica#atividadeEconomica": "parte.atividade_economica",
     "parte.pessoa_juridica#ramoAtividade": "parte.ramo_atividade",
     "parte.endereco#pais": "parte.endereco.pais",
     "parte.endereco#nroCep": "parte.endereco.cep",
@@ -217,6 +219,16 @@ NOTES = {
     "documento.descricao": "Título gravado e conferido nos metadados da minuta e na lista de anexos.",
     "documento.formato_principal": "tipoArquivo dos metadados da minuta, PDF ou HTML",
 }
+LABOR_NOTE = (
+    "Aba Informações da Justiça do Trabalho. O PJe não protocola com este campo vazio. Se o caso não trouxer o dado, "
+    "pergunte ao advogado."
+)
+LABOR_NOTES = {
+    "processo.estado": f"{LABOR_NOTE} Gravado junto com o município.",
+    "processo.municipio": f"{LABOR_NOTE} A tela não diz qual local usar. Confirme com o advogado.",
+    "processo.atividade_economica": f"{LABOR_NOTE} É a atividade da empresa ré, em lista própria do PJe. "
+    "O CNAE do cadastro serve só de referência.",
+}
 DEPENDENCIES = {
     "processo.classe": ("processo.jurisdicao",),
     "processo.assuntos": ("processo.jurisdicao", "processo.classe"),
@@ -300,6 +312,8 @@ def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
             note = (
                 f"`{resource.method} {resource.write}`, releitura em `GET {resource.read}`, caminho `{binding.path}`."
             )
+            if field_id in LABOR_NOTES:
+                note += f" {LABOR_NOTES[field_id]}"
             if resource == PF:
                 note += (
                     " A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle."
@@ -318,6 +332,14 @@ def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
                 note = f"Filtro {binding.path} em GET /pessoas/juridicas. Use {labels}. Confira o ente no polo."
             if resource == REGISTRATION:
                 note = "Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo."
+            if field_id == "parte.documento_identificacao.outro":
+                note += (
+                    " Informe tipo, número, nome e data de expedição. Se o tipo exigir, inclua órgão expedidor e UF."
+                )
+            if field_id == "processo.valor_causa":
+                note += " Máximo de R$ 9.999.999.999,99. Confira os limites da classe e a exceção para ente público no rito ordinário."
+            if field_id == "processo.juizo_100_digital":
+                note += " Confira o e-mail e o celular com DDD dos advogados do polo ativo e o endereço do responsável no PJe."
         elif field_id in FILLED or field_id == REGISTRATION_REASON:
             status, note = "preenche", NOTES.get(field_id, PARTIAL.get(field_id, ""))
         elif field_id in PARTIAL:
@@ -403,6 +425,13 @@ def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
     )
 
 
+LABOR_EXAMPLE = {
+    "estado": "BA",
+    "municipio": "Município Fictício",
+    "atividade_economica": "ATIVIDADE QUE O PORTAL MOSTRA",
+}
+
+
 def guide(portal: str = DEFAULT_PORTAL) -> str:
     inventory = observed(portal)
     example = inventory.get(
@@ -417,6 +446,7 @@ def guide(portal: str = DEFAULT_PORTAL) -> str:
                 "tutela_liminar": False,
                 "segredo_justica": False,
                 "juizo_100_digital": False,
+                **LABOR_EXAMPLE,
             },
             "partes": [
                 {

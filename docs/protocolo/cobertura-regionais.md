@@ -29,7 +29,7 @@ não contém vínculos de contas, números de processo ou dados das partes.
 | tjsp-esaj | Pendente | Pendente | Consulta de iniciais e intermediárias em cadastramento vazia. A fila não informa se há processos ativos |
 | trf1-1g | Disponível | Ciclo | JSF, PR 205 |
 | trf1-2g | Disponível | Ciclo | JSF, Manifestação. Uma interrupção com limpeza confirmada antes do ciclo completo |
-| trf5-1g | Disponível | Pendente | Acesso redirecionado para cadastro prévio |
+| trf5-1g | Disponível | Pendente | [Juntada criada e relida em 14/12](intermediaria.md). Falta confirmar a exclusão em outra sessão para habilitar o serviço hospedado |
 | trf5-2g | Pendente | Pendente | Acesso redirecionado para cadastro prévio |
 | trf5-tru | Disponível | Pendente | Sem processo elegível no Acervo consultado |
 | trf5-legacy | Pendente | Pendente | PJe 1.x fora do fluxo de inicial JSF. Acervo sem processo elegível |
@@ -43,6 +43,8 @@ não contém vínculos de contas, números de processo ou dados das partes.
 | trt20-2g | Disponível | Pendente | Somente processos arquivados na consulta |
 | tst | Disponível | Ciclo | KZ, catálogo próprio |
 | stj | Pendente | Pendente | Acervo ativo encontrado. O cliente de consulta bloqueia peticionamento e falta confirmar se a CPE permite salvar e excluir uma minuta |
+
+Consulte a [cobertura por classe de inicial no PJe](classes-iniciais-pje.md) para verificar a exigência de processo de origem e quais rascunhos foram conferidos no portal.
 
 ## Revisão local no STJ e no TJSP
 

@@ -665,6 +665,7 @@
   "Após Remover, o rascunho saiu da lista de Não Protocolados e o link direto retornou a página de erro do PJe."
  ],
  "notas_dos_campos": {
+  "processo.processo_referencia": "Em 16/12/2026, o formulário exigiu o CNJ no Agravo de Instrumento (202) e na Ação Rescisória (47). No Mandado de Segurança Cível (120), o campo foi facultativo.",
   "documento.descricao": "Na validação, a descrição do anexo coincidiu com o nome do arquivo sem `.pdf`."
  }
 }

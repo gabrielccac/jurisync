@@ -221,7 +221,10 @@ def claim_cents(value: Any) -> int:
     """``"10.000,00"`` in cents; a JSON number is refused (a float cannot carry cents exactly)."""
     if not isinstance(value, str) or not CLAIM_VALUE.match(value.strip()):
         raise InputError('valorCausa deve estar no formato brasileiro, por exemplo "10.000,00".')
-    return int(digits(value))
+    amount = digits(value).lstrip("0") or "0"
+    if len(amount) > 12:
+        raise InputError("processo.valor_causa: o máximo no PJe-JT é R$ 9.999.999.999,99.")
+    return int(amount)
 
 
 def check_fields(groups: Any) -> None:
@@ -234,8 +237,7 @@ def check_fields(groups: Any) -> None:
         if not isinstance(fields, dict):
             raise InputError("camposKz: cada grupo deve ser um objeto.")
         for field_id, value in fields.items():
-            belongs = field_id.startswith(prefix) or (group == "processo" and field_id == "parte.atividade_economica")
-            if not belongs or field_id not in (BINDINGS.keys() | {REGISTRATION_REASON}):
+            if not field_id.startswith(prefix) or field_id not in (BINDINGS.keys() | {REGISTRATION_REASON}):
                 raise InputError("camposKz: vínculo desconhecido para o grupo.")
             binding = BINDINGS.get(field_id)
             if binding and binding.kind == "multi_choice":

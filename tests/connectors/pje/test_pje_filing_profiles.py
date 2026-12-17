@@ -509,12 +509,19 @@ def test_the_reread_uses_the_profiles_combos(artifacts):
 @pytest.mark.parametrize(
     ("portal", "class_label", "reference", "required"),
     [
+        ("trf5-1g", "Incidente", "0000001-00.2026.4.05.0001", True),
+        ("trf5-tru", "AGRAVO DE INSTRUMENTO (202)", "0000001-00.2026.4.05.0001", True),
+        ("trf5-tru", "MANDADO DE SEGURANÇA CÍVEL (120)", "0000001-00.2026.4.05.0001", False),
+        ("tjba-1g", "Incidente", "0000001-00.2026.8.05.0001", True),
+        ("tjdft-1g", "Incidente", "0000001-00.2026.8.07.0001", True),
         ("tjba-2g", "Agravo", "0000001-00.2026.8.05.0001", True),
         ("trf1-1g", "CUMPRIMENTO DE SENTENÇA CONTRA A FAZENDA PÚBLICA (12078)", "0000001-00.2026.4.01.0001", False),
     ],
 )
 def test_reference_is_posted_only_with_incluir_and_checked_in_dados_iniciais(portal, class_label, reference, required):
     input_name = "processoTrfForm:classeJudicial:processoReferenciaInputDecoration:processoReferenciaInput"
+    if portal == "trf5-tru" and class_label.endswith("(120)"):
+        input_name = "processoTrfForm:classeJudicial:IdProcessoReferenciaSemMascaraSemValidacao"
     label = "Processo referência *" if required else "Processo referência"
     reference_html = f'<label for="ref">{label}</label><input id="ref" name="{input_name}">'
     initial = f"""<form id="processoTrfForm">
@@ -549,7 +556,10 @@ def test_reference_is_posted_only_with_incluir_and_checked_in_dados_iniciais(por
     assert step.selected["reference_process"] == reference
 
     saved = initial.replace("<option value=", "<option selected value=")
-    saved_ref = f'<input name="formProcessoTrf:{profile.reference_control}" value="{re.sub(r"\D", "", reference)}">'
+    saved_ref = f'<input name="formProcessoTrf:{input_name.split(":")[-1]}" value="{re.sub(r"\D", "", reference)}">'
+    if portal == "trf5-tru":
+        other = '<input name="formProcessoTrf:IdProcessoReferenciaSemMascaraSemValidacao">'
+        assert remote_classification(saved + saved_ref + other, reference_control=profile.reference_control) is None
     assert remote_classification(saved + saved_ref, reference_control=profile.reference_control) == step.selected
     assert remote_classification(saved + saved_ref * 2, reference_control=profile.reference_control) is None
 

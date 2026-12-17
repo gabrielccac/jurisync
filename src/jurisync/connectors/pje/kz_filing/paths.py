@@ -69,6 +69,7 @@ class Domain:
     path: str
     keys: tuple[str, ...] = ("id", "descricao", "nome", "codigo", "sigla")
     params: tuple[tuple[str, str], ...] = ()
+    leaves: bool = False  # the screen only offers the rows that group no other row
 
 
 @dataclass(frozen=True)
@@ -99,8 +100,17 @@ BINDINGS = {
     "processo.prioridade_deficiencias": Binding(
         DISABILITIES, "codigos", "multi_choice", person_type="PF", depends_on=("processo.prioridades",)
     ),
-    "parte.atividade_economica": Binding(
-        PROCESS, "processoJT.atividade", "choice", Domain("/dominio/atividadeseconomicas"), "PJ"
+    # A aba "Informações da Justiça do Trabalho". O município guarda o estado: a tela não grava outro campo para ele.
+    "processo.estado": Binding(PROCESS, "processoJT.municipio.idEstado", "option_id", STATES),
+    "processo.municipio": Binding(
+        PROCESS,
+        "processoJT.municipio",
+        "choice",
+        Domain("/estados/{processoJT.municipio.idEstado}/municipios"),
+        depends_on=("processo.estado",),
+    ),
+    "processo.atividade_economica": Binding(
+        PROCESS, "processoJT.atividade", "choice", Domain("/dominio/atividadeseconomicas", leaves=True)
     ),
     "parte.nome_social": Binding(PF, "nomeSocial", person_type="PF"),
     "parte.nome_genitor": Binding(PF, "nomeGenitor", person_type="PF"),
@@ -182,6 +192,9 @@ BINDINGS = {
     "documento.texto_editor": Binding(HTML, "topicos.0.conteudo", depends_on=("documento.formato_principal",)),
 }
 
+LABOR_FIELDS = ("processo.estado", "processo.municipio", "processo.atividade_economica")
+PARENT_KEYS = ("ufNascimento.id", "estado.id", "processoJT.municipio.idEstado")
+
 
 def get_path(row: dict, path: str) -> Any:
     value: Any = row
@@ -231,6 +244,16 @@ def values(fields: dict, prefix: str, resources: tuple[Resource, ...]) -> dict[s
     }
 
 
+def _label(item: dict) -> str:
+    return str(item.get("nome") or item.get("descricao") or item.get("sigla") or "").strip()
+
+
+def _qualified(item: dict) -> str:
+    """The label with its group, for names that repeat across groups."""
+    parent = item.get("pai")
+    return f"{_label(parent)} > {_label(item)}" if isinstance(parent, dict) and _label(parent) else _label(item)
+
+
 class PathFields:
     def __init__(self, api: KzFilingApi) -> None:
         self.api = api
@@ -238,7 +261,7 @@ class PathFields:
 
     def options(self, domain: Domain, value: str, row: dict) -> list[dict]:
         path = domain.path
-        for key in ("ufNascimento.id", "estado.id"):
+        for key in PARENT_KEYS:
             if "{" + key + "}" in path:
                 parent = get_path(row, key)
                 if parent is None:
@@ -250,8 +273,28 @@ class PathFields:
             rows = self.api.json(path, label="PJe opções do campo", params=dict(params) or None)
             if isinstance(rows, dict):
                 rows = rows.get("resultado")
-            self._domains[cache] = [item for item in rows or [] if isinstance(item, dict) and item.get("ativo", True)]
+            found = [item for item in rows or [] if isinstance(item, dict) and item.get("ativo", True)]
+            if domain.leaves:
+                parents = {get_path(item, "pai.id") for item in found}
+                found = [
+                    {key: part for key, part in item.items() if key != "filhos"}
+                    for item in found
+                    if item.get("id") not in parents
+                ]
+            self._domains[cache] = found
         return self._domains[cache]
+
+    def labels(self, field_id: str, parents: tuple[str, ...] = ()) -> list[str]:
+        """The labels a request may copy for ``field_id``; ``parents`` are the values of its ``depends_on``."""
+        binding = BINDINGS[field_id]
+        if binding.domain is None or len(parents) != len(binding.depends_on):
+            raise InputError(f"{field_id}: informe em dependencias {', '.join(binding.depends_on) or 'nenhum valor'}.")
+        row, _ = self.patch({}, dict(zip(binding.depends_on, parents, strict=True)))
+        rows = self.options(binding.domain, "", row)
+        names = [_label(item) for item in rows]
+        return [
+            _qualified(item) if names.count(name) > 1 else name for item, name in zip(rows, names, strict=True) if name
+        ]
 
     def expected(self, field_id: str, value: Any, row: dict) -> Any:
         binding = BINDINGS[field_id]
@@ -267,9 +310,14 @@ class PathFields:
             item
             for item in self.options(binding.domain, str(value), row)
             if any(key in item and folded(str(item[key])) == label for key in binding.domain.keys)
+            or folded(_qualified(item)) == label
         ]
         if len(candidates) != 1:
             raise InputError(f"{field_id}: opção ausente ou ambígua no domínio do PJe.")
+        if binding.kind == "option_id":
+            return candidates[0]["id"]
+        if field_id == "processo.municipio":
+            return {**candidates[0], "idEstado": get_path(row, "processoJT.municipio.idEstado")}
         return candidates[0]
 
     def patch(self, row: dict, wanted: dict[str, Any]) -> tuple[dict, list[str]]:

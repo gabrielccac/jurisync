@@ -34,6 +34,14 @@ SUBJECTS = [
     {"id": 6033, "codigo": "14010", "descricao": "Indenização por Dano Moral", "podeAdicionarAoProcesso": True},
     {"id": 5899, "codigo": "13875", "descricao": "Adicional de Insalubridade", "podeAdicionarAoProcesso": True},
 ]
+# The activities come in groups; the screen only lets the user pick a row that groups no other.
+ACTIVITIES = [
+    {"id": 8, "nome": "Grupo Fictício"},
+    {"id": 9, "nome": "Atividade Fictícia", "pai": {"id": 8, "nome": "Grupo Fictício"}, "filhos": []},
+    {"id": 12, "nome": "Outro Grupo"},
+    {"id": 13, "nome": "Repetida", "pai": {"id": 8, "nome": "Grupo Fictício"}},
+    {"id": 14, "nome": "Repetida", "pai": {"id": 12, "nome": "Outro Grupo"}},
+]
 DRAFT_ID = 9100
 
 
@@ -61,6 +69,7 @@ class FakeKz:
     author_registered: bool = True
     auto_lawyer: bool = False  # PJe adds the logged-in lawyer by itself when the reclamante is included
     draft_requires_document_cleanup: bool = False
+    drops_labor_tab: bool = False  # the PUT answers 200 and the next read comes without processoJT
     fail: dict[str, int] = field(default_factory=dict)  # "METHOD path-regex" -> status, once
     drafts: dict[int, dict] = field(default_factory=dict)
     calls: list[tuple[str, str, Any, dict]] = field(default_factory=list)
@@ -118,7 +127,7 @@ class FakeKz:
                     "juizoDigital": body["juizoDigital"],
                     "numeroProcessoReferencia": body.get("numeroProcessoReferencia"),
                     **({"mandadoSeguranca": body["mandadoSeguranca"]} if "mandadoSeguranca" in body else {}),
-                    # TRT5's read leaves processoJT out (live run, 12/2026); the app sends it on every PUT.
+                    # TRT5's read of a new draft leaves processoJT out (live run, 12/2026); the app sends it on every PUT.
                 },
                 "subjects": [],
                 "priorities": [],
@@ -204,6 +213,13 @@ class FakeKz:
         return Response(404, {"codigoErro": "404", "mensagem": "API solicitada não existe"})
 
     def get(self, path: str, params: dict) -> Response:
+        if path == "/escritoriosadvocacia/responsaveis/enderecos":
+            return Response(200, [{"id": 1}])
+        if path == "/dominio/competencias":
+            assert params["conflitoCompetencia"] == "true" and int(params["idProcesso"]) in self.drafts
+            return Response(200, [{"id": 1}])
+        if path.endswith("/partes/possuientespublicos"):
+            return Response(200, False)
         if path == "/dominio/jurisdicoes":
             return Response(200, JURISDICTIONS)
         if re.fullmatch(r"/dominio/classesjudiciais/jurisdicao/\d+", path):
@@ -250,7 +266,8 @@ class FakeKz:
             return Response(200, self.disabilities.get(int(match[1]), []))
         if path.startswith("/pessoas/fisicas/cpf/"):
             document = path.split("/")[-1]
-            other = next((row for row in self.lawyers.values() if row["cpf"] == document), None)
+            known = [*self.lawyers.values(), *(row for row in self.people.values() if row["id"] != AUTHOR["id"])]
+            other = next((row for row in known if row.get("cpf") == document), None)
             if other:
                 return Response(200, other)
             return Response(500, text="Pessoa física não encontrada")  # TRT5's answer to an unregistered CPF
@@ -272,7 +289,8 @@ class FakeKz:
         if path == "/pessoas/juridicas":
             if "esfera" in params:
                 assert params["esfera"] == "F" and params["tipoEntidade"] == "A"
-            return Response(200, [DEFENDANT] if params.get("cnpj") == DEFENDANT["cnpj"] else [])
+            wanted = params.get("cnpj")
+            return Response(200, [row for row in self.companies.values() if wanted and row.get("cnpj") == wanted])
         match = re.fullmatch(r"/pessoas/fisicas/advogados/(\d+)", path)
         if match and int(match[1]) in self.lawyers:
             return Response(200, self.lawyers[int(match[1])])
@@ -287,7 +305,7 @@ class FakeKz:
             "/estados": [{"id": 29, "sigla": "BA"}],
             "/estados/29/municipios": [{"id": 37, "nome": "Município Fictício"}],
             "/estadoscivis": [{"id": 1, "descricao": "Solteiro"}],
-            "/dominio/atividadeseconomicas": [{"id": 9, "nome": "Atividade Fictícia"}],
+            "/dominio/atividadeseconomicas": ACTIVITIES,
             "/tiposdocumentosidentificacao": [{"codTipo": "RG", "tipoDocumento": "Registro Geral"}],
         }
         if path in domains:
@@ -301,7 +319,10 @@ class FakeKz:
             draft = self.drafts[int(match.group(1))]
             rest = match.group(2) or ""
             if rest == "":
-                return Response(200, json.loads(json.dumps(draft["process"])))
+                process = json.loads(json.dumps(draft["process"]))
+                if self.drops_labor_tab:
+                    process.pop("processoJT", None)
+                return Response(200, process)
             if rest == "/partes":
                 return Response(200, draft["parties"])
             if rest == "/assuntos":
@@ -421,7 +442,16 @@ class FakeKz:
 
     def lawyer(self, person: int) -> dict:
         row = self.lawyers.get(person) or LAWYER
-        return {"idPessoa": person, "status": "A", "tipo": "ADVOGADO", "cpf": row["cpf"], "nome": row["nome"]}
+        return {
+            "idPessoa": person,
+            "status": "A",
+            "tipo": "ADVOGADO",
+            "cpf": row["cpf"],
+            "nome": row["nome"],
+            "emails": ["advogado@example.test"],
+            "dddCelular": "00",
+            "numeroCelular": "000000000",
+        }
 
 
 class FakeCookies(dict):

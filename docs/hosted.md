@@ -311,6 +311,13 @@ A creation reserved without a saved remote ID becomes `creation_ambiguous`. The 
 before starting anything new. If a draft already exists, the lawyer can finish it there. An uncertain deletion
 also requires checking the portal. Keep the same job ID to follow an interrupted preparation.
 
+When a job stops in `needs_human`, `issue.details` lists the known reasons. Each item has a fixed `code`, `message`
+and `next_step`, the party as an opaque `item_ref` and the request `fields` to compare, without their values. The
+list is empty when the adapter gave no known reason. `protocolo_resume_inicial` refuses a `needs_human` job.
+`protocolo_delete_inicial` works if a `remoteDraftId` is linked and no earlier deletion is uncertain. To fix the
+request, delete the linked draft and create a new job with a new idempotency key. Without a linked draft, create
+the new job directly.
+
 The browser link expires after 30 minutes and accepts one successful batch. Use another link for additional PDFs.
 The browser confirms receipt and the issuing OAuth user retrieves the ordered metadata in MCP. The office must have
 `[hosted] protocolo = true` and the issuing user must have at least one filing grant. These permissions are checked

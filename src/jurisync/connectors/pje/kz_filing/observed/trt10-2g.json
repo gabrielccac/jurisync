@@ -32,7 +32,10 @@
         }
       ],
       "valor_causa": "1.000,00",
-      "processo_referencia": "0000000-00.2026.5.10.0000"
+      "processo_referencia": "0000000-00.2026.5.10.0000",
+      "estado": "BA",
+      "municipio": "Município Fictício",
+      "atividade_economica": "ATIVIDADE QUE O PORTAL MOSTRA"
     },
     "partes": [
       {
@@ -812,6 +815,27 @@
     },
     {
       "screen": "processo",
+      "control": "processoJT.estado",
+      "kind": "choice",
+      "label": "Estado",
+      "required": true
+    },
+    {
+      "screen": "processo",
+      "control": "processoJT.municipio",
+      "kind": "lookup",
+      "label": "Município",
+      "required": true
+    },
+    {
+      "screen": "processo",
+      "control": "processoJT.atividade",
+      "kind": "lookup",
+      "label": "Atividade econômica",
+      "required": true
+    },
+    {
+      "screen": "processo",
       "control": "prioridadeProcessual",
       "kind": "multi_choice",
       "label": "Prioridades processuais",
@@ -1205,13 +1229,6 @@
       "control": "situacao",
       "kind": "choice",
       "label": "Situação cadastral",
-      "required": false
-    },
-    {
-      "screen": "parte.pessoa_juridica",
-      "control": "atividadeEconomica",
-      "kind": "lookup",
-      "label": "Atividade econômica",
       "required": false
     },
     {

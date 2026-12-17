@@ -39,7 +39,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (API do TRT5 2º grau e módulo de autuação do pjekz (10/12/2026), com releitura independente de rascunho de teste). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jt-kz`. Campos: 103 (86 preenche e confere, 7 do portal, somente leitura, 10 bloqueado).
+Família: `pje-jt-kz`. Campos: 105 (88 preenche e confere, 7 do portal, somente leitura, 10 bloqueado).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -96,7 +96,10 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
       }
     ],
     "valor_causa": "1.000,00",
-    "processo_referencia": "0000000-00.2026.5.05.0000"
+    "processo_referencia": "0000000-00.2026.5.05.0000",
+    "estado": "BA",
+    "municipio": "Município Fictício",
+    "atividade_economica": "ATIVIDADE QUE O PORTAL MOSTRA"
   },
   "partes": [
     {
@@ -145,9 +148,12 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `justicaGratuita`. |
 | `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `tutelaOuLiminar`. |
 | `processo.segredo_justica` | Segredo de justiça | boolean |  |  |  | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `segredoDeJustica`. |
-| `processo.juizo_100_digital` | Juízo 100% Digital | boolean |  |  |  | preenche e confere: `POST /processos/dadosiniciaisautuacao/`, releitura em `GET /processos/id/{draft}`, caminho `juizoDigital`. No 2º grau, o bundle exibe o seletor em Características, e a API devolve `juizoDigital` na releitura. |
+| `processo.juizo_100_digital` | Juízo 100% Digital | boolean |  |  |  | preenche e confere: `POST /processos/dadosiniciaisautuacao/`, releitura em `GET /processos/id/{draft}`, caminho `juizoDigital`. Confira o e-mail e o celular com DDD dos advogados do polo ativo e o endereço do responsável no PJe. No 2º grau, o bundle exibe o seletor em Características, e a API devolve `juizoDigital` na releitura. |
 | `processo.perspectiva_de_genero` | Perspectiva de gênero | boolean |  |  |  | bloqueado: O componente condiciona o seletor ao estado distribuído ou aguardando distribuição. |
-| `processo.valor_causa` | Valor da causa | money |  |  |  | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `valorDaCausa`. |
+| `processo.valor_causa` | Valor da causa | money |  |  |  | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `valorDaCausa`. Máximo de R$ 9.999.999.999,99. Confira os limites da classe e a exceção para ente público no rito ordinário. |
+| `processo.estado` | Estado | choice | sim |  | consulte `kz_filing options --portal trt5-2g --field processo.estado` (`GET /estados`) | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `processoJT.municipio.idEstado`. Aba Informações da Justiça do Trabalho. O PJe não protocola com este campo vazio. Se o caso não trouxer o dado, pergunte ao advogado. Gravado junto com o município. |
+| `processo.municipio` | Município | lookup | sim | `processo.estado` | consulte `kz_filing options --portal trt5-2g --field processo.municipio` (`GET /estados/{processoJT.municipio.idEstado}/municipios`) | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `processoJT.municipio`. Aba Informações da Justiça do Trabalho. O PJe não protocola com este campo vazio. Se o caso não trouxer o dado, pergunte ao advogado. A tela não diz qual local usar. Confirme com o advogado. |
+| `processo.atividade_economica` | Atividade econômica | lookup | sim |  | consulte `kz_filing options --portal trt5-2g --field processo.atividade_economica` (`GET /dominio/atividadeseconomicas`) | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `processoJT.atividade`. Aba Informações da Justiça do Trabalho. O PJe não protocola com este campo vazio. Se o caso não trouxer o dado, pergunte ao advogado. É a atividade da empresa ré, em lista própria do PJe. O CNAE do cadastro serve só de referência. |
 | `processo.prioridades` | Prioridades processuais | multi_choice (lista) |  |  | Acidente de Trabalho; Aprendizado; Assédio Moral ou Sexual; Discriminação; Falência ou Recuperação Judicial; Gestante; Idoso; Idoso acima de 80 Anos; Lactante; Lei 13.015/2014; Pagamento de Salário; Pessoa com Deficiência; Pessoa com Doença Grave; Pessoa com transtorno do espectro autista (TEA); Pessoa em Situação de Rua; Puérpera; Trabalho Escravo; Trabalho Infantil; Violência no Trabalho, consulte `kz_filing options --portal trt5-2g` | preenche e confere: POST e GET de prioridades do rascunho. O padrão é a parte ativa. |
 | `processo.prioridade_parte` | Pessoa beneficiária da prioridade | lookup |  | `processo.prioridades` |  | preenche e confere: `POST /processos/id/{draft}/prioridades/`, releitura em `GET /processos/id/{draft}/prioridades`, caminho `idPessoa`. Informe o nome da parte beneficiária ou use ativo/passivo para a primeira parte do polo. |
 | `processo.prioridade_deficiencias` | Deficiências para a prioridade | multi_choice |  | `processo.prioridades` | F; V; O; L; I; A; B; C; D | preenche e confere: Códigos do enum do bundle, gravados e relidos em /pessoas/fisicas/{person}/deficiencias/codigos. |
@@ -210,7 +216,6 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `parte.data_abertura_sem_cnpj` | Data de abertura no cadastro sem CNPJ | date |  | `parte.sem_cnpj` |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
 | `parte.data_encerramento` | Data de encerramento de atividade | date |  |  |  | bloqueado: O formulário de PJ exige ehAdministrador para editar dataFimAtividade. |
 | `parte.situacao_cadastral` | Situação cadastral | choice |  |  | consulte formulário do PJe-JT | do portal, somente leitura: GET /pessoas/juridicas traz situacaoCnpjReceitaFederal. O resumo exibe o valor da Receita. |
-| `parte.atividade_economica` | Atividade econômica | lookup |  |  | consulte `kz_filing options --portal trt5-2g --field parte.atividade_economica` (`GET /dominio/atividadeseconomicas`) | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `processoJT.atividade`. |
 | `parte.ramo_atividade` | Ramo de atividade | lookup |  |  | 2366 opções | do portal, somente leitura: O cadastro exibe dsRamoAtividade e codigoRamoAtividade obtidos pelo CNPJ. |
 
 ## Parte: endereços
@@ -245,7 +250,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.documento_identificacao.outro` | Possui outro documento de identificação | boolean |  |  |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
+| `parte.documento_identificacao.outro` | Possui outro documento de identificação | boolean |  |  |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. Informe tipo, número, nome e data de expedição. Se o tipo exigir, inclua órgão expedidor e UF. |
 | `parte.documento_identificacao.tipo` | Tipo de documento de identificação | choice |  |  | consulte `kz_filing options --portal trt5-2g --field parte.documento_identificacao.tipo` (`GET /tiposdocumentosidentificacao`) | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `tipo`. |
 | `parte.documento_identificacao.numero` | Número do documento de identificação | text |  |  |  | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `numero`. |
 | `parte.documento_identificacao.nome` | Nome no documento | text |  | `parte.documento_identificacao.outro` |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |

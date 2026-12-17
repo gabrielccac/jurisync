@@ -2,12 +2,15 @@
 
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from jurisync.connectors.pje.filing.projection import plan_from_request
 from jurisync.connectors.pje.kz_filing import catalog as kz_catalog
+from jurisync.connectors.pje.kz_filing.paths import LABOR_FIELDS
+from jurisync.connectors.pje.kz_filing.projection import legacy_plan_hash
 from jurisync.connectors.pje.kz_filing.projection import plan_from_request as kz_plan_from_request
 from jurisync.core.filing import ArtifactRef
 from tests.connectors.pje.test_pje_filing_generic import REQUEST
@@ -122,7 +125,12 @@ def test_kz_projection_matches_the_previous_plan(tmp_path, portal):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"%PDF-1.4\n%fictitious\n")
     direct = kz_plan_from_request(request, tmp_path, tenant="teste", resolve=artifact)
-    assert direct and direct.content_hash == KZ_HASHES[portal]
+    assert direct
+    # The labor tab came after the pins: without it, the plan is still the previous one.
+    process = {key: value for key, value in direct.fields["processo"].items() if key not in LABOR_FIELDS}
+    previous = replace(direct, fields={**direct.fields, "processo": process})
+    routing = request["processo"]
+    assert legacy_plan_hash(previous, routing["jurisdicao"], routing["classe"]) == KZ_HASHES[portal]
 
 
 def test_offline_converter_preserves_jsf_plan_and_checkpoint(tmp_path):
@@ -180,7 +188,15 @@ def test_offline_converter_preserves_kz_plan_and_legacy_digest(tmp_path):
         "autorJaCadastrado": True,
         "papelAtivo": "RECLAMANTE",
         "reu": {"polo": "passivo", "nome": "EMPRESA FICTÍCIA", "cnpj": "11222333000100"},
-        "camposKz": {"processo": {}, "ativo": {}, "passivo": {}},
+        "camposKz": {
+            "processo": {
+                "processo.estado": "BA",
+                "processo.municipio": "Município Fictício",
+                "parte.atividade_economica": "Atividade Fictícia",
+            },
+            "ativo": {},
+            "passivo": {},
+        },
         "documentos": {
             "principal": {"arquivo": "peticao.pdf", "titulo": "Petição Inicial"},
             "anexos": [{"arquivo": "procuracao.pdf", "tipo": "52", "titulo": "Procuração", "sigiloso": False}],
@@ -193,6 +209,9 @@ def test_offline_converter_preserves_kz_plan_and_legacy_digest(tmp_path):
             "classe": "ATOrd",
             "assuntos": [{"codigo": "14010", "nome": "Indenização por Dano Moral", "busca": "dano"}],
             "valor_causa": "10.000,00",
+            "estado": "BA",
+            "municipio": "Município Fictício",
+            "atividade_economica": "Atividade Fictícia",
         },
         "partes": [
             {

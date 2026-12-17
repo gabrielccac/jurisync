@@ -54,6 +54,9 @@ def write_request(folder, **changes):
         "valor_causa": data["valorCausa"],
         "justica_gratuita": data["justicaGratuita"],
         "cadastrar_autor": True,
+        "estado": "BA",
+        "municipio": "Município Fictício",
+        "atividade_economica": "Atividade Fictícia",
     }
     main, *supporting = (data["documentos"]["principal"], *data["documentos"]["anexos"])
     request = {

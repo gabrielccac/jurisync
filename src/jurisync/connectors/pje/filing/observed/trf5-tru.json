@@ -5,6 +5,20 @@
  "somente_evidenciados": true,
  "controls": [
   {
+   "screen": "tab:form",
+   "control": "processoReferenciaInput",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:form",
+   "control": "IdProcessoReferenciaSemMascaraSemValidacao",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
    "screen": "parte:ativo:open",
    "control": "j_id",
    "kind": "select",
@@ -576,6 +590,7 @@
   "O seletor da petição principal oferece Petição inicial e Petição Inicial. Na classe testada, a grade registrou Petição inicial. Use essa grafia completa para reproduzir o preparo conferido."
  ],
  "notas_dos_campos": {
+  "processo.processo_referencia": "Na jurisdição TRF5 em 16/12/2026, o Agravo de Instrumento (202) exigiu o CNJ. A Ação Rescisória (47) e o Mandado de Segurança Cível (120) exibiram referência facultativa. A gravação do número foi testada apenas no simulador.",
   "documento.descricao": "Na validação, o anexo manteve como descrição o nome do arquivo sem `.pdf`."
  }
 }
