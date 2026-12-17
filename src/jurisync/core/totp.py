@@ -5,6 +5,11 @@ Accepted inputs: ``otpauth://totp/...`` URIs, Google Authenticator exports
 QR images of any of these. Accounts are plain dicts:
 ``{"secret", "name", "issuer", "algorithm", "digits", "period", "type"}``.
 
+An office whose authenticator lives in another service, which shows the codes but never the key, sets
+``otp-source://<source>?account=<name there>`` instead. Its account carries ``source`` and an empty ``secret``, and
+every code is asked to that service (``external_code``) when the login needs it. A source that fails stops the login
+before any code is sent: no other key is tried.
+
     python -m jurisync.core.totp IMAGE [--account NUMBER]   # print one secret from a QR
 """
 
@@ -22,10 +27,15 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pyotp
 
-from jurisync.core.session_pool import LoginRejected, MissingLogin
+from jurisync.core.session_pool import LoginFailed, LoginRejected, MissingLogin
 
 BASE32 = re.compile(r"[A-Za-z2-7 ]+={0,6}")
 FRESH_CODE_SECONDS = 8  # a code this close to the end of its window waits for the next one
+SOURCE_SCHEME = "otp-source://"
+
+# Set by ``jurisync.portals`` (the core knows no connector): ``external_code(source, account)`` is the current code of
+# the account named ``account`` in that service and the seconds it is still valid for.
+external_code: Callable[[str, str], tuple[str, float]] | None = None
 
 
 def _varint(data, offset):
@@ -92,9 +102,29 @@ def migration_accounts(encoded: str) -> list[dict[str, Any]]:
     return accounts
 
 
+def source_account(value: str) -> dict[str, Any]:
+    """The account of an ``otp-source://<source>?account=<name>`` value."""
+    parts = urlsplit(value)
+    name = parse_qs(parts.query).get("account", [""])[0].strip()
+    if not parts.netloc or not name:
+        raise ValueError("An external authenticator is written otp-source://<source>?account=<name>")
+    return {
+        "secret": "",
+        "name": name,
+        "issuer": name,
+        "algorithm": "sha1",
+        "digits": 6,
+        "period": 30,
+        "type": "totp",
+        "source": parts.netloc.lower(),
+    }
+
+
 def parse_accounts(value: str) -> list[dict[str, Any]]:
-    """Return every account in an otpauth URI, migration export, or raw secret."""
+    """Return every account in an otpauth URI, migration export, raw secret, or external source."""
     value = value.strip()
+    if value.startswith(SOURCE_SCHEME):
+        return [source_account(value)]
     # Query parsers decode escapes themselves; decoding %2B early loses Base64 '+' characters.
     if not value.startswith(("otpauth://", "otpauth-migration://")) and "data=" not in value:
         value = unquote(value)
@@ -284,14 +314,19 @@ class Windows(list[int]):
 
 class _Totp(pyotp.TOTP):
     def generate_otp(self, input: int) -> str:  # noqa: A002 - pyotp's name
-        watchers = _WATCHERS.get()
-        for seen, refuse in watchers:
-            if input in refuse:
-                seen.refused = input
-                raise WindowInUse(f"a code of window {input} was already used")
-        for seen, _ in watchers:
-            seen.append(input)
+        _watch(input)
         return super().generate_otp(input)
+
+
+def _watch(window: int) -> None:
+    """Tell the open ``generated_windows`` blocks that a code of ``window`` is about to be used, or refuse it."""
+    watchers = _WATCHERS.get()
+    for seen, refuse in watchers:
+        if window in refuse:
+            seen.refused = window
+            raise WindowInUse(f"a code of window {window} was already used")
+    for seen, _ in watchers:
+        seen.append(window)
 
 
 @contextmanager
@@ -319,12 +354,32 @@ def key_of(account: Mapping[str, Any]) -> tuple[bytes, str, int, int]:
 
 def totp(account: object) -> pyotp.TOTP:
     account = cast(Mapping[str, Any], account)
+    if account.get("source"):
+        raise ValueError("This authenticator account gives codes, not its key")
     return _Totp(
         account["secret"],
         digits=account.get("digits", 6),
         interval=account.get("period", 30),
         digest=getattr(hashlib, account.get("algorithm", "sha1")),
     )
+
+
+def _source_code(account: Mapping[str, Any], now: float) -> tuple[str, float]:
+    """The current code of an external account and the seconds left of it. Nothing it cannot give is guessed."""
+    if external_code is None:
+        raise LoginFailed("No external authenticator source is available here", reason="login_missing")
+    code, left = external_code(account["source"], account["name"])
+    if not re.fullmatch(r"[0-9]{6,8}", code):
+        raise LoginFailed(f"{account['source']} did not answer with an authenticator code", reason="portal_unavailable")
+    period = account.get("period", 30)
+    _watch(int((now + left - period / 2) // period))
+    return code, left
+
+
+def current_code(account: object, *, clock: Callable[[], float] = time.time) -> str:
+    """The code of the current window, however close to its end."""
+    account = cast(Mapping[str, Any], account)
+    return _source_code(account, clock())[0] if account.get("source") else totp(account).now()
 
 
 def next_code(
@@ -339,7 +394,7 @@ def next_code(
     period = account.get("period", 30)
     current = time.time() if now is None else now
     sleep(period - current % period + 1)
-    return totp(account).now()
+    return current_code(account)
 
 
 def fresh_code(
@@ -348,6 +403,12 @@ def fresh_code(
     """The current code, or the next window's when the current one is about to expire."""
     period = account.get("period", 30)
     now = clock()
+    if account.get("source") and period - now % period >= FRESH_CODE_SECONDS:
+        code, left = _source_code(account, now)
+        if left >= FRESH_CODE_SECONDS:
+            return code
+        sleep(left + 1)  # the service's clock is a little ahead of this one
+        return _source_code(account, clock())[0]
     if period - now % period < FRESH_CODE_SECONDS:
         return next_code(account, sleep=sleep, now=now)
     return totp(account).at(cast(int, now))

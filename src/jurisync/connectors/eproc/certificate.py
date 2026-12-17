@@ -37,7 +37,7 @@ from jurisync.core.certificate import client_certificate, load_configured
 from jurisync.core.http import IMPERSONATE, TIMEOUT, UnsafeUrlError, follow_redirects, require_url
 from jurisync.core.redaction import url_shape
 from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
-from jurisync.core.totp import answer_code, totp
+from jurisync.core.totp import answer_code, current_code
 
 CERT_HOST = re.compile(r"document\.location\.host\s*=\s*['\"]([a-z0-9.-]+(?::\d+)?)['\"]", re.I)
 # TJAL: the certificate button goes to the realm's own identity-provider broker (``/realms/eproc/broker/certificado/
@@ -532,7 +532,7 @@ def _local_certificate_login(session, config, key, cert, chain, account):
         }
         fields.pop("chkLiberarDispositivo", None)
         fields.update(hdnAcao=action_match[1])
-        fields[cast(str, field["name"])] = totp(account() if callable(account) else account).now()
+        fields[cast(str, field["name"])] = current_code(account() if callable(account) else account)
         response = _follow(
             session,
             config,

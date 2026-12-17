@@ -11,6 +11,7 @@ from functools import reduce
 
 from jurisync import portals
 from jurisync.core import credentials
+from jurisync.core.session_pool import LoginFailed
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,9 @@ class Connector:
     write_grant: str = ""  # variable that controls whether the office sees and calls the writes
     write_tools: frozenset = frozenset()  # the tools that grant opens
     write_default: bool = False
+    # Function of its package (``module.function``) that gives an authenticator code the office keeps in this service,
+    # for ``otp-source://<name>?account=...`` (``core.totp``).
+    otp_source: str = ""
     group: str = ""  # hosted connector it is served in ("tribunais"); empty: its own, at /<name>/mcp
 
     @property
@@ -143,6 +147,7 @@ CONNECTORS = {
             "Juridiq",
             close=None,
             login=("JURIDIQ_EMAIL", "JURIDIQ_PASSWORD"),
+            otp_source="authenticator.current_code",
             write_grant="JURIDIQ_ALLOW_WRITES",
             write_default=True,
             # Registered only with allow_writes=True; a test compares both builds with this list.
@@ -199,6 +204,16 @@ def get(name):
 def of_portal(key):
     """The connector that serves a portal key."""
     return get(portals.get(key).system)
+
+
+def external_code(source, account):
+    """``(code, seconds left)`` of an authenticator account the office keeps in the service ``source``."""
+    connector = CONNECTORS.get(source)
+    if connector is None or not connector.otp_source:
+        known = ", ".join(name for name, entry in CONNECTORS.items() if entry.otp_source)
+        raise LoginFailed(f"{source} is not a source of authenticator codes; known: {known}", reason="login_missing")
+    module, function = connector.otp_source.split(".")
+    return getattr(importlib.import_module(f"jurisync.connectors.{source}.{module}"), function)(account)
 
 
 def label(name):
