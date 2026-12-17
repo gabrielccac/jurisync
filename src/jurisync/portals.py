@@ -16,7 +16,7 @@ import functools
 import re
 from dataclasses import dataclass, field
 
-from jurisync.core import certificate, cnj, credentials, login_refusals, throttle
+from jurisync.core import certificate, cnj, credentials, login_refusals, throttle, totp
 from jurisync.core.keycloak import PDPJ_SSO_HOST
 from jurisync.core.throttle import Throttle
 
@@ -741,6 +741,15 @@ def _narrow(tool, name, choices, field):
 # budget to the account at the SSO when portals share one.
 login_refusals.credential_names = login_names
 login_refusals.account_of = login_account
+
+
+def _external_code(source: str, account: str) -> tuple[str, float]:
+    from jurisync import registry  # the registry imports this module
+
+    return registry.external_code(source, account)
+
+
+totp.external_code = _external_code
 
 
 def _configure_throttles():

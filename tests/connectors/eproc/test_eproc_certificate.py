@@ -126,10 +126,10 @@ class CertificateLoginTest(unittest.TestCase):
         session.cookies.jar = [SimpleNamespace(name="PHPSESSID")]
         with (
             mock.patch.object(certificate, "client_certificate") as pem,
-            mock.patch.object(certificate, "totp") as code,
+            mock.patch.object(certificate, "current_code") as code,
         ):
             pem.return_value.__enter__.return_value = ("cert.pem", "key.pem")
-            code.return_value.now.return_value = "123456"
+            code.return_value = "123456"
             self.assertEqual(
                 certificate._local_certificate_login(session, config, None, None, [], {}),
                 (session, panel.text, panel.url),

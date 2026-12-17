@@ -433,6 +433,15 @@ The bundle's A1 file is stored as bytes; `*_2FA_QR` images become `*_2FA_DATA` t
 With `--portal`, only the names that portal declares in the customer's `portals.toml` are stored, and missing ones are
 reported.
 
+### Authenticator kept in another service
+
+An office may keep its authenticator in a service that shows the codes but never the key (Juridiq's "Autenticador").
+Set `<PREFIX>_2FA_DATA` to `otp-source://juridiq?account=PJE`, with the account's name there, URL-encoded
+(`TJMG%20%28EPROC%29`). The server asks Juridiq for the code at each login, with the office's own Juridiq login. The name
+must match exactly one account. If Juridiq fails, the login stops before a code reaches the court: the old key is not
+tried and nothing is spent of the account's wrong answers. Changing the value also ends a suspension caused by the old
+key. Another service becomes a source with `otp_source` in its `registry.py` entry.
+
 Expose the server over HTTPS (Caddy, nginx, or a Cloudflare Tunnel pointing at `127.0.0.1:8080`); `--base-url` must be
 the public address. In Claude or ChatGPT, add a custom connector with `https://mcp.exemplo.com.br/tribunais/mcp` (and
 `/advbox/mcp` or `/juridiq/mcp` for an office that uses them) and sign in on the page the server opens.
