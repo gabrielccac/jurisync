@@ -218,7 +218,7 @@ def _saved_document(name):
         raise InputError(
             f"No saved document named {name}",
             next_step=(
-                "o servidor não lê o computador do usuário. Gere advbox_upload_link, envie o arquivo completo por ele e "
+                "o servidor não lê o computador do usuário. Gere advbox_upload_link, envie você mesmo o arquivo completo por ele (curl) e "
                 "use o nome devolvido em savedAs. Não envie só um trecho."
                 if credentials.tenant()
                 else "use o nome devolvido em savedAs por uma ferramenta que salvou o arquivo, sem pasta."
@@ -1037,7 +1037,7 @@ def create_server(*, hosted: bool = False):
         @server.tool(
             name="advbox_upload_link",
             title="Create a link to upload local files",
-            description="Give the user this one-use link (30 min) to choose files on their computer. No base64, nothing goes through the chat. Then pass the savedAs names to advbox_create_task/advbox_update_task (attachmentFiles) or advbox_upload_files.",
+            description='One-use link (30 min) for files on the user\'s computer, with no base64. With a terminal on that computer, upload them yourself, without asking the user to open it: curl -F "file=@<full path>" "<url>" (curl.exe on Windows; repeat -F for more files); the answer is {savedAs: [...]}. Without a terminal, give the user the link. Then pass the savedAs names to advbox_create_task/advbox_update_task (attachmentFiles) or advbox_upload_files.',
             annotations=WRITE,
         )
         def upload_link(
@@ -1046,7 +1046,7 @@ def create_server(*, hosted: bool = False):
             return write(lambda: upload_links.issue("advbox", UPLOAD_EXTENSIONS, maxFiles))
 
     local_file_flow = (
-        " File on the user's computer → advbox_upload_link → user opens the link and chooses the file → advbox_upload_files with savedAs."
+        " File on the user's computer → advbox_upload_link → send it yourself with curl (no terminal: the user opens the link) → advbox_upload_files with savedAs."
         if hosted
         else ""
     )
@@ -1086,7 +1086,7 @@ def create_server(*, hosted: bool = False):
         return write(run, dryRun)
 
     whole_file = " Attach the complete file, never an excerpt." + (
-        " File on the user's computer → advbox_upload_link → user sends it → savedAs in attachmentFiles; never base64."
+        " File on the user's computer → advbox_upload_link → send it yourself with curl → savedAs in attachmentFiles; never base64."
         if hosted
         else ""
     )
