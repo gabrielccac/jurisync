@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -13,9 +14,9 @@ from pypdf import PdfWriter
 from jurisync.core import artifacts
 
 
-def make_pdf(*, encrypted=False):
+def make_pdf(*, encrypted=False, width=100):
     writer = PdfWriter()
-    writer.add_blank_page(width=100, height=100)
+    writer.add_blank_page(width=width, height=100)
     writer.add_blank_page(width=100, height=100)
     if encrypted:
         writer.encrypt("example")
@@ -61,7 +62,7 @@ def test_expiration_and_cleanup_reclaim_quota(tmp_path):
     first = files.put("office-a", "P1", BytesIO(data))
     assert first.metadata()["expiresAt"] == "1970-01-01T00:17:00+00:00"
     with pytest.raises(artifacts.QuotaExceeded):
-        files.put("office-a", "P2", BytesIO(data))
+        files.put("office-a", "P2", BytesIO(make_pdf(width=101)))
     second = files.put("office-b", "P3", BytesIO(data))
     now += 20
     with pytest.raises(FileNotFoundError):
@@ -77,17 +78,66 @@ def test_expiration_and_cleanup_reclaim_quota(tmp_path):
 def test_simultaneous_writes_cannot_exceed_office_quota(tmp_path):
     data = make_pdf()
 
-    def save():
+    def save(width):
         files = artifacts.ArtifactStore(tmp_path, tenant_bytes=len(data))
         try:
-            return files.put("office-a", "P1", BytesIO(data))
+            return files.put("office-a", "P1", BytesIO(make_pdf(width=width)))
         except artifacts.QuotaExceeded:
             return None
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        results = list(executor.map(lambda _: save(), range(2)))
+        results = list(executor.map(save, (100, 101)))
     assert sum(result is not None for result in results) == 1
     assert len(list(tmp_path.glob("*/*/file"))) == 1
+
+
+def test_repeated_pdfs_share_bytes_only_within_one_office(tmp_path, monkeypatch):
+    data = make_pdf()
+    now = 1000
+    monkeypatch.setenv("JURISYNC_ARTIFACT_TENANT_BYTES", str(len(data)))
+    monkeypatch.setenv("JURISYNC_ARTIFACT_OFFICE_LIMITS", json.dumps({"office-a": 2 * len(data)}))
+    files = artifacts.ArtifactStore(tmp_path, ttl=60, clock=lambda: now)
+    first = files.put("office-a", "first.pdf", BytesIO(data))
+    now += 10
+    batch = []
+    files.put_pdfs("office-a", [("new.pdf", BytesIO(data)), ("other.pdf", BytesIO(data))], record=batch.extend)
+    second, third = batch
+    assert len({first.id, second.id, third.id}) == 3
+    assert second.name == "new.pdf" and third.name == "other.pdf"
+    assert second.expires_at == first.expires_at + 10
+    other = files.put("office-b", "first.pdf", BytesIO(data))
+    paths = {p.parent.name: p for p in tmp_path.glob("*/*/file")}
+    assert paths[first.id].samefile(paths[second.id])
+    assert not paths[first.id].samefile(paths[other.id])
+    files.put("office-a", "different.pdf", BytesIO(make_pdf(width=101)))
+    with pytest.raises(artifacts.QuotaExceeded):
+        files.put("office-b", "different.pdf", BytesIO(make_pdf(width=101)))
+    assert files.delete("office-a", third.id)
+    now += 50
+    files.sweep()
+    assert not paths[first.id].exists()
+    with files.get("office-a", second.id)[1] as handle:
+        assert handle.read() == data
+
+
+def test_duplicate_batch_rollback_and_link_failure(tmp_path, monkeypatch):
+    data = make_pdf()
+    files = artifacts.ArtifactStore(tmp_path, tenant_bytes=len(data))
+    first = files.put("office-a", "original.pdf", BytesIO(data))
+
+    def reject(_):
+        raise RuntimeError("rejected")
+
+    with pytest.raises(RuntimeError, match="rejected"):
+        files.put_pdfs("office-a", [("again.pdf", BytesIO(data))], record=reject)
+    assert [p.parent.name for p in tmp_path.glob("*/*/file")] == [first.id]
+
+    def unavailable(*args, **kwargs):
+        raise OSError("no hard links")
+
+    monkeypatch.setattr(os, "link", unavailable)
+    with pytest.raises(artifacts.QuotaExceeded):
+        files.put("office-a", "again.pdf", BytesIO(data))
 
 
 @pytest.mark.parametrize("content", [b"plain text", b"%PDF-1.7\ncorrupt data", make_pdf(encrypted=True)])

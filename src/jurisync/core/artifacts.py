@@ -234,6 +234,30 @@ def _discard(directory: Path) -> bool:
     return True
 
 
+def _share_pdf(source: Path, target: Path, digest: str) -> bool:
+    """Share only verified, immutable bytes within one office. Fall back to a charged copy."""
+    link = target.with_name("shared")
+    try:
+        _checked(source, stat.S_IFREG)
+        with open(source, "rb", opener=_private_open) as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                return False
+        os.link(source, link, follow_symlinks=False)
+        os.replace(link, target)
+    except (OSError, NotImplementedError):
+        link.unlink(missing_ok=True)
+        return False
+    return True
+
+
+def _rollback_new(directory: Path) -> None:
+    # This ID was never visible outside the office lock. A reader may have pinned a
+    # different ID sharing the inode, so don't try to acquire its exclusive lock.
+    (directory / "file").unlink()
+    (directory / "metadata.json").unlink()
+    directory.rmdir()
+
+
 class StagedUpload:
     def __init__(self, directory: Path, payload: BinaryIO, max_bytes: int, tenant_bytes: int) -> None:
         self.directory = directory
@@ -281,6 +305,12 @@ class ArtifactStore:
         )
         if min(self.ttl, self.max_bytes, self.tenant_bytes) <= 0:
             raise ValueError("Artifact limits and TTL must be positive")
+        self._office_limits: dict[str, int] = {}
+        if tenant_bytes is None:
+            limits = json.loads(os.environ.get("JURISYNC_ARTIFACT_OFFICE_LIMITS", "{}"))
+            if not isinstance(limits, dict) or any(type(n) is not int or n <= 0 for n in limits.values()):
+                raise ValueError("Office limits must map tenant IDs to positive byte counts")
+            self._office_limits = limits
         self._clock = clock
 
     def _office(self, tenant: str) -> Path:
@@ -303,10 +333,11 @@ class ArtifactStore:
         _checked(directory / "file", stat.S_IFREG)
         return artifact
 
-    def _prune(self, office: Path) -> int:
+    def _prune(self, office: Path, copies: dict[str, Path] | None = None) -> int:
         """While holding the office lock, discard expired/interrupted writes and count remaining bytes."""
         now = self._clock()
         total = 0
+        seen: set[tuple[int, int]] = set()
         for directory in office.iterdir():
             try:
                 if directory.name.startswith(_STAGING):
@@ -317,14 +348,23 @@ class ArtifactStore:
                 _checked(directory, stat.S_IFDIR)
                 payload = directory / "file"
                 size = 0
+                identity = None
                 try:
-                    size = _checked(payload, stat.S_IFREG).st_size
-                    if _load(directory).expires_at > now:
+                    info = _checked(payload, stat.S_IFREG)
+                    identity = (info.st_dev, info.st_ino)
+                    size = info.st_size if not info.st_ino or identity not in seen else 0
+                    artifact = _load(directory)
+                    if artifact.expires_at > now:
+                        if copies is not None and artifact.pages is not None and artifact.size == info.st_size:
+                            copies[artifact.sha256] = payload
+                        seen.add(identity)
                         total += size
                         continue
                 except (FileNotFoundError, ValueError, TypeError):
                     pass
                 if not _discard(directory):
+                    if identity is not None:
+                        seen.add(identity)
                     total += size
             except FileNotFoundError:
                 # A staged upload can close and remove its own temporary directory during a sweep.
@@ -356,7 +396,7 @@ class ArtifactStore:
                 directory = Path(cleanup.enter_context(TemporaryDirectory(dir=office, prefix=_STAGING)))
                 payload = cleanup.enter_context(open(directory / "file", "x+b", buffering=0, opener=_private_open))
                 _pin(payload)
-            yield StagedUpload(directory, payload, self.max_bytes, self.tenant_bytes)
+            yield StagedUpload(directory, payload, self.max_bytes, self._office_limits.get(tenant, self.tenant_bytes))
 
     def commit(self, upload: StagedUpload, name: str, *, pdf: bool = True) -> Artifact:
         return self._commit_batch([(upload, name)], pdf=pdf)[0]
@@ -378,8 +418,8 @@ class ArtifactStore:
             pages.append(_pdf_pages(upload.payload) if pdf else None)
         _check_root(self.root)
         with _locked(office), ExitStack() as rollback:
-            if sum(upload.size for upload, _ in uploads) + self._prune(office) > self.tenant_bytes:
-                raise QuotaExceeded("Office artifact quota exceeded")
+            copies: dict[str, Path] = {}
+            used = self._prune(office, copies if pdf else None)
             expires = self._clock() + self.ttl
             result = []
             for (upload, name), count in zip(uploads, pages, strict=True):
@@ -387,13 +427,22 @@ class ArtifactStore:
                     uuid4().hex, _safe_name(name, pdf), upload.size, count, upload.digest.hexdigest(), expires
                 )
                 directory = upload.directory
+                if directory.parent != office:
+                    raise ValueError("All uploads must belong to the same office")
+                upload.payload.close()
+                source = copies.get(artifact.sha256)
+                if source is None or not _share_pdf(source, directory / "file", artifact.sha256):
+                    used += artifact.size
+                if used > upload.tenant_bytes:
+                    raise QuotaExceeded("Office artifact quota exceeded")
                 metadata = asdict(artifact)
                 del metadata["id"]
                 with open(directory / "metadata.json", "x", encoding="utf-8", opener=_private_open) as handle:
                     json.dump(metadata, handle)
-                upload.payload.close()
                 published = directory.rename(office / artifact.id)
-                rollback.callback(_discard, published)
+                rollback.callback(_rollback_new, published)
+                if pdf:
+                    copies[artifact.sha256] = published / "file"
                 result.append(artifact)
             if record is not None:
                 record(result)

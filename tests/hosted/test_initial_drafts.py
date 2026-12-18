@@ -295,9 +295,10 @@ class InitialDraftsTest(OfficeCase):
             link = self.ok(send, "create_link_upload", {}, contracts.FilingUploadLink)
             url = link["url"]
             valid = ("file", ("Minuta ficticia.pdf", pdf))
+            different = ("file", ("Outra.pdf", make_pdf(101)))
             for files, status, error in (
                 ([valid, ("file", ("Invalido.pdf", b"%PDF-1.7\n%%EOF"))], 400, "invalid_pdf"),
-                ([valid, valid], 507, "storage_quota_exceeded"),
+                ([valid, different], 507, "storage_quota_exceeded"),
                 ([("file", ("Grande.pdf", pdf + b"x"))], 413, "file_too_large"),
             ):
                 response = client.post(url, files=files)
@@ -309,7 +310,8 @@ class InitialDraftsTest(OfficeCase):
             # A refused completion must return the entire quota to the office.
             self.assertEqual(client.post(url, files=[valid]).status_code, 201)
             another = self.ok(send, "create_link_upload", {}, contracts.FilingUploadLink)
-            self.assertEqual(client.post(another["url"], files=[valid]).status_code, 507)
+            self.assertEqual(client.post(another["url"], files=[different]).status_code, 507)
+            self.assertEqual(client.post(another["url"], files=[valid, valid]).status_code, 201)
 
     def test_browser_upload_expires_and_rejects_cross_origin_or_revoked_grants(self):
         with TestClient(self.app, base_url=BASE) as client:

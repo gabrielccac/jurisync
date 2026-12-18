@@ -20,9 +20,9 @@ PATH = "/artifacts"
 PDF_HEADERS = {"Content-Type": "application/pdf"}
 
 
-def make_pdf():
+def make_pdf(width=100):
     writer = PdfWriter()
-    writer.add_blank_page(width=100, height=100)
+    writer.add_blank_page(width=width, height=100)
     target = BytesIO()
     writer.write(target)
     return target.getvalue()
@@ -103,7 +103,8 @@ class ArtifactRoutesTest(OfficeCase):
             too_large = client.post(PATH, content=iter((self.data, b"x")), headers=headers)
             self.assertEqual(too_large.status_code, 413)
             self.assertEqual(client.post(PATH, content=self.data, headers=headers).status_code, 201)
-            self.assertEqual(client.post(PATH, content=self.data, headers=headers).status_code, 507)
+            self.assertEqual(client.post(PATH, content=self.data, headers=headers).status_code, 201)
+            self.assertEqual(client.post(PATH, content=make_pdf(101), headers=headers).status_code, 507)
 
     def pause_upload_body(self, reached, resume):
         original = Request.stream

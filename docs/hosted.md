@@ -545,12 +545,17 @@ upload over the office's remaining quota returns `507`. The global ceiling is sh
 | `JURISYNC_ARTIFACT_TTL_SECONDS` | `86400` (24 hours from storage) |
 | `JURISYNC_ARTIFACT_MAX_BYTES` | `52428800` (50 MiB per file) |
 | `JURISYNC_ARTIFACT_TENANT_BYTES` | `268435456` (256 MiB of payloads per office) |
+| `JURISYNC_ARTIFACT_OFFICE_LIMITS` | Optional JSON object mapping office IDs to byte limits, e.g. `{"office-a":1073741824}`. Other offices keep the default. |
 
 Payloads and their metadata are stored under `$JURISYNC_STATE_DIR/artifacts`, in a private directory per office
 with random artifact IDs. Unix directories and files are created with modes `0700` and `0600`. On Windows, use a
 state directory whose ACL restricts it to the service account. Exclude this temporary directory from backups.
 Expired artifacts become inaccessible immediately. The server runs cleanup at startup, every minute and before
 it calculates an office's available quota for a new file.
+
+Identical PDFs uploaded to the same office share one immutable payload when the filesystem supports hard links.
+Each upload keeps its own ID, name and expiry. A failed link falls back to a separate copy charged at full size.
+Existing independent copies count separately until they expire. No payload is shared across offices.
 
 Server code uses `core.artifacts.ArtifactStore.put/get/stat/delete` with an explicit tenant. `put` takes a binary
 stream, validates PDFs by default and accepts other file types from trusted server producers with `pdf=False`
